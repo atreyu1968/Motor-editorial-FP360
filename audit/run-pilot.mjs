@@ -28,6 +28,31 @@ try{
  assert.equal(await page.locator('#prodRows').count(),1);
  assert.equal(await page.locator('#rvRows').count(),1);
  checks.push('Carga de la interfaz y motores en Chromium');
+
+ await page.setViewportSize({width:1366,height:850});
+ const nav=page.locator('#workspaceNav');
+ await nav.waitFor({state:'visible'});
+ assert.equal(await nav.locator('button[data-view]').count(),17);
+ assert.equal(await page.locator('[data-workspace]:visible').count(),1);
+ assert.equal(await page.locator('[data-workspace="home"]').isVisible(),true);
+ await page.screenshot({path:path.join(out,'escritorio-1366.png'),fullPage:true});
+ const open=async key=>{await nav.locator('button[data-view="'+key+'"]').click();assert.equal(await page.locator('[data-workspace]:visible').count(),1);assert.equal(await page.locator('[data-workspace="'+key+'"]').isVisible(),true)};
+ for(const key of ['library','module','unit','identity','materials','prompts','editorial','practice','production','portfolio','exam','grade','review','api','security','help'])await open(key);
+ await open('editorial');await page.locator('#edInput').fill('Borrador de auditoría');
+ await open('portfolio');await open('editorial');assert.equal(await page.locator('#edInput').inputValue(),'Borrador de auditoría');
+ await page.locator('#edInput').fill('');
+ await open('home');await page.locator('#navSearch').fill('calificaciones');assert.equal(await nav.locator('button[data-view="grade"]').isVisible(),true);assert.equal(await nav.locator('button[data-view="editorial"]').isVisible(),false);await page.locator('#navSearch').fill('');
+ await open('library');await page.locator('#projectSearch').fill('no-existe-123');assert.match(await page.locator('#projectCount').innerText(),/0 unidades/);await page.locator('#projectSearch').fill('');
+ await page.locator('#newModule').click();assert.equal(await page.locator('[data-workspace="module"]').isVisible(),true);await page.locator('#module').fill('Proyecto de auditoría UI');
+ await page.locator('#newUnit').click();assert.equal(await page.locator('[data-workspace="unit"]').isVisible(),true);await page.locator('#unit').fill('Unidad de auditoría UI');
+ await open('library');await page.locator('#projectSearch').fill('Unidad de auditoría UI');assert.match(await page.locator('#projectCount').innerText(),/1 unidades/);
+ await page.locator('#compact').click();assert.equal(await page.locator('#workspaceNav').isVisible(),false);assert.equal(await page.locator('[data-workspace="prompts"]').isVisible(),true);await page.locator('#compact').click();assert.equal(await page.locator('[data-workspace="library"]').isVisible(),true);
+ await open('home');await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true);await page.screenshot({path:path.join(out,'escritorio-390.png'),fullPage:true});
+ await page.setViewportSize({width:1366,height:850});
+ await open('security');assert.equal(await page.locator('#restoreDatabase').isDisabled(),true);
+ await open('home');
+ checks.push('Escritorio: 17 áreas, navegación, búsqueda, borradores, altas y modo ponente; capturas 1366 y 390');
+
  const r=await page.evaluate(async({m,u,portfolio,bank,plan})=>{
   const A=(ok,msg)=>{if(!ok)throw Error(msg)};
   const P=window.FP360PRODUCTION,PF=window.FP360PORTFOLIO,E=window.FP360EXAM,G=window.FP360GRADE;
