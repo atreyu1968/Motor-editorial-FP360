@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
-import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction} from '../editorial/production.mjs';
+import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction,parseAuditRules,formatAuditRules} from '../editorial/production.mjs';
 const mk=()=>{
  const m={id:'m',module:'M',sources:'Fuente contrastada',approved:true,identity:'existing',assetInventory:'Activos v1'};
  const doc=type=>({module:'M',unit:'U',type,title:type,criteria:[{id:'a',text:'CE literal'}],sections:[{criteria:['a'],blocks:[]}]});
@@ -59,4 +59,27 @@ test('Itinerario no propone reutilizar una versión incompatible',async()=>{
  const {m,u}=mk();u.production.choices={};u.editorialDocs[0].doc.criteria[0].text='Otro criterio';
  let r=await inspectProduction(m,u,validate);u.production.contextReview=r.base;r=await inspectProduction(m,u,validate);
  assert.equal(r.tasks[0].compatible.length,0);assert.equal(nextProductionAction(r).kind,'generate');
+});
+
+test('Coherencia: detecta CE omitidos, datos literales contradictorios y bloquea ZIP',async()=>{
+ const {m,u}=mk();u.curriculum={module:m.module,source:m.sources,outcomes:[{id:'RA1',text:'RA literal',criteria:[{id:'a',text:'CE literal'},{id:'b',text:'CE segundo'}]}]};
+ u.ra='RA1 · RA literal';u.ce='a · CE literal\nb · CE segundo';
+ u.editorialDocs[0].doc.sections[0].blocks=[{kind:'paragraph',text:'Compra 10/03/2026. IGIC 85 euros.'}];
+ u.auditRules=parseAuditRules('manual | contiene | Fecha | 10/03/2026\nmanual | contiene | Cuota | 84 euros\nmanual | prohíbe | Cuota errónea | 85 euros');
+ assert.deepEqual(parseAuditRules(formatAuditRules(u.auditRules)),u.auditRules);
+ const r=await approve(m,u);
+ assert.ok(r.audit.findings.some(f=>f.code==='curriculum-mismatch'&&f.task==='manual'));
+ assert.equal(r.audit.findings.filter(f=>f.code==='literal-rule').length,2);
+ assert.throws(()=>packageTasks(r,'alumnado'),/coherencia/);
+ assert.equal(nextProductionAction(r).kind,'blocked');
+ u.editorialDocs.forEach(v=>{v.doc.criteria.push({id:'b',text:'CE segundo'});v.doc.sections[0].criteria.push('b')});
+ u.editorialDocs[0].doc.sections[0].blocks[0].text='Compra 10/03/2026. IGIC 84 euros.';
+ const corrected=await approve(m,u);assert.equal(corrected.audit.errors,0);assert.equal(nextProductionAction(corrected).kind,'complete');
+ u.auditRules[0].literal='11/03/2026';const changed=await inspectProduction(m,u,validate);assert.equal(changed.contextApproved,false);assert.equal(changed.audit.errors,1);
+});
+test('Coherencia: reglas no inspeccionan criterios como si fueran contenido',async()=>{
+ const {m,u}=mk();u.auditRules=parseAuditRules('manual | contiene | Texto | CE literal\nmanual | prohíbe | No anticipar | 1284 euros');
+ const r=await inspectProduction(m,u,validate);assert.equal(r.audit.findings.filter(f=>f.code==='literal-rule').length,1);
+ assert.throws(()=>parseAuditRules('manual | contiene | Falta'));
+ assert.throws(()=>parseAuditRules('grade | contiene | Nota | 10'));
 });

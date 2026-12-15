@@ -69,7 +69,7 @@ fn open_provider(provider: String) -> R<()> { open::that(provider_url(&provider)
 #[tauri::command]
 async fn export_text(name: String, content: String) -> R<bool> {
     if content.len() > MAX_BYTES { return Err("Archivo demasiado grande.".into()); }
-    if !matches!(name.as_str(), "FP360_biblioteca_proyectos.json" | "FP360_prompts.txt" | "FP360_correccion_editorial.txt" | "FP360_documento_editorial.json") {
+    if !matches!(name.as_str(), "FP360_biblioteca_proyectos.json" | "FP360_prompts.txt" | "FP360_correccion_editorial.txt" | "FP360_documento_editorial.json" | "FP360_auditoria_coherencia_RESERVADO.json") {
         return Err("Nombre no permitido.".into());
     }
     let path = rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await;

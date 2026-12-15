@@ -146,6 +146,18 @@ try{
  assert.equal(await page.locator('#prodNext').isDisabled(),true);
  checks.push('Itinerario secuencial: selección de maestro existente, revisión explícita y fin sin regeneración');
 
+ await page.locator('#coherencePanel summary').click();
+ await page.locator('#coherenceRules').fill('portfolio | prohíbe | Fuga de solución | Ejercicio de auditoría');
+ await page.locator('#coherenceSave').click();
+ await page.waitForFunction(()=>document.getElementById('coherenceStatus').textContent.includes('1 errores'));
+ assert.equal(await page.locator('#prodStudent').isDisabled(),true);
+ assert.match(await page.locator('#coherenceResults').innerText(),/literal prohibido/);
+ await page.locator('#coherenceRules').fill('portfolio | contiene | Enunciado | Ejercicio de auditoría');
+ await page.locator('#coherenceSave').click();
+ await page.waitForFunction(()=>document.getElementById('coherenceStatus').textContent.includes('0 errores'));
+ checks.push('Auditoría de coherencia: regla prohibida detectada y bloqueo de distribución, corrección literal');
+
+
 
 
 

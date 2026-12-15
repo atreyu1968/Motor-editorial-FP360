@@ -3,6 +3,7 @@ import {validatePractice} from './practice.mjs';
 import {validatePortfolio,coverage} from './portfolio.mjs';
 import {validateBank,bankCoverage} from './exam.mjs';
 import {validatePlanForModule} from './gradebook.mjs';
+import {confirmedCurriculum} from './visual.mjs';
 const definitions=[
  ['unit_plan','plan','Ficha curricular','editorial','profesorado',[]],
  ['manual','manual','Manual del alumnado','editorial','alumnado',['unit_plan']],
@@ -71,7 +72,9 @@ function validateSelected(d,r,m,u,validateEditorial){
 }
 export async function inspectProduction(m,u,validateEditorial){
  const p=normalizeProduction(u.production),selected=definitions.filter(d=>(u.selected||[]).includes(d.resource));
- const base=await hash([pick(m,moduleFields),pick(u,unitFields)]);
+ const rules=normalizeAuditRules(u.auditRules);
+ const context=[pick(m,moduleFields),pick(u,unitFields)];if(u.curriculum||rules.length)context.push({curriculum:u.curriculum??null,auditRules:rules});
+ const base=await hash(context);
  const contextReady=!!String(m.module||'').trim()&&!!String(u.unit||'').trim()&&!!String(m.sources||'').trim()&&!!String(u.ra||'').trim()&&!!String(u.ce||'').trim()&&!!String(u.contents||'').trim();
  const contextApproved=contextReady&&p.contextReview===base;
  const identityReady=!!m.approved&&m.identity!=='ask'&&!!String(m.assetInventory||'').trim();
@@ -90,11 +93,13 @@ export async function inspectProduction(m,u,validateEditorial){
   const status=approved?'revisado':!record?'pendiente':!ready?'bloqueado':p.reviews[d.id]?'desactualizado':'por revisar';
   tasks.push({...d,options:options.map(r=>({id:r.id,title:r.doc.title,created:r.created})),compatible,record,stamp,approved,ready,status,error,deps});
  }
- return {base,contextReady,contextApproved,identityReady,tasks,complete:selected.length>0&&contextApproved&&identityReady&&tasks.every(t=>t.approved)};
+ const result={base,contextReady,contextApproved,identityReady,tasks,complete:selected.length>0&&contextApproved&&identityReady&&tasks.every(t=>t.approved)};
+ result.audit=auditCoherence(result,m,u,rules);return result;
 }
 export function packageTasks(report,audience){
  if(!['alumnado','profesorado'].includes(audience))throw Error('Destinatario inválido');
  if(!report.complete)throw Error('Producción incompleta o revisiones desactualizadas.');
+ if(report.audit?.errors)throw Error('Auditoría de coherencia: resuelve los errores antes de exportar.');
  return report.tasks.filter(t=>t.audience===audience||t.audience==='both'||(audience==='profesorado'&&['practice','scorm'].includes(t.id)));
 }
 export async function buildProductionZip(report,audience,generate){
@@ -149,6 +154,7 @@ export function nextProductionAction(report){
  if(!report.contextReady)return next('context','Completa módulo, fuentes, unidad y referencias curriculares.');
  if(!report.identityReady)return next('identity','Revisa y aprueba la identidad y los originales gráficos.');
  if(!report.contextApproved)return next('confirm-context','Contrasta y confirma el contexto de producción.');
+ if(report.complete&&report.audit?.errors)return next('blocked','Unidad revisada, pero la auditoría de coherencia detecta errores. Corrígelos antes de exportar.');
  if(report.complete)return next('complete','Unidad revisada. Genera los paquetes correspondientes.');
  const t=report.tasks.find(t=>!t.approved);
  if(!t)return next('blocked','Actualiza la matriz de producción.');
@@ -158,4 +164,92 @@ export function nextProductionAction(report){
  if(!t.record)return next('generate','Prepara o completa el material: '+t.title,t.id);
  if(t.ready)return next('review','Revisa la versión seleccionada: '+t.title,t.id);
  return next('blocked','Comprueba el estado de '+t.title,t.id);
+}
+
+const normalizedText=s=>String(s??'').normalize('NFKC').toLocaleLowerCase('es').replace(/\s+/g,' ').trim();
+export function normalizeAuditRules(raw){
+ if(raw==null)return [];
+ if(!Array.isArray(raw)||raw.length>100)throw Error('Máximo 100 reglas de coherencia.');
+ const keys=new Set();
+ return raw.map(r=>{
+  if(!r||Object.keys(r).length!==4||!known.has(r.task)||r.task==='grade'||!['contains','forbids'].includes(r.mode)||typeof r.label!=='string'||!r.label.trim()||r.label.length>120||typeof r.literal!=='string'||!r.literal.trim()||r.literal.length>300||/[\r\n|]/.test(r.label+r.literal))throw Error('Regla de coherencia inválida.');
+  const result={task:r.task,mode:r.mode,label:r.label.trim(),literal:r.literal.trim()},key=JSON.stringify(result);
+  if(keys.has(key))throw Error('Regla duplicada.');keys.add(key);return result;
+ });
+}
+export function parseAuditRules(raw){
+ if(typeof raw!=='string'||raw.length>45000)throw Error('Reglas demasiado extensas.');
+ return normalizeAuditRules(raw.split(/\r?\n/).filter(l=>l.trim()).map((line,i)=>{
+  const parts=line.split('|').map(s=>s.trim());if(parts.length!==4)throw Error('Línea '+(i+1)+': material | contiene/prohíbe | etiqueta | literal');
+  const [task,mode,label,literal]=parts;return {task,mode:mode==='contiene'?'contains':mode==='prohíbe'?'forbids':mode,label,literal};
+ }));
+}
+export function formatAuditRules(rules){return normalizeAuditRules(rules).map(r=>[r.task,r.mode==='contains'?'contiene':'prohíbe',r.label,r.literal].join(' | ')).join('\n')}
+function visibleTexts(t){
+ const d=t.record.doc,strings=[];
+ if(t.source==='editorial'){
+  strings.push(d.title);for(const s of d.sections){strings.push(s.title);for(const b of s.blocks){if(b.kind==='paragraph')strings.push(b.text);else if(b.kind==='list')strings.push(...b.items);else if(b.kind==='callout')strings.push(b.title,b.text);else if(b.kind==='table')strings.push(...b.headers,...b.rows.flat());else if(b.kind==='image')strings.push(b.alt,b.caption);}}
+ }else if(t.source==='practice'){
+  strings.push(d.title,d.intro);for(const q of d.questions){strings.push(q.prompt,q.hint,q.feedback,...(q.options||[]));}
+ }else if(t.source==='portfolio'){
+  strings.push(d.title,d.instructions);for(const a of d.activities)strings.push(a.prompt,...(a.options||[]),a.unit||'');
+ }else if(t.source==='exam'){
+  strings.push(d.title);for(const q of d.questions)strings.push(q.prompt,...q.options);
+ }
+ return strings.map(normalizedText);
+}
+export function auditCoherence(report,m,u,rules=normalizeAuditRules(u.auditRules)){
+ const findings=[],checks=[],push=(severity,code,task,detail)=>findings.push({severity,code,task,detail});
+ let expected=null;
+ if(u.curriculum){try{expected=confirmedCurriculum(m,u);checks.push('Ficha curricular estructurada vigente.')}catch(e){push('error','curriculum-stale',null,'Ficha curricular desactualizada: vuelve a confirmarla.');}}
+ else push('warning','curriculum-legacy',null,'Sin ficha estructurada; solo se comprueban referencias literales del contexto anterior.');
+ const selected=new Set(report.tasks.map(t=>t.id)),seenPrompts=new Map(),seenMasters=new Set();
+ for(const t of report.tasks){
+  if(!t.record){push('pending','version',t.id,'Sin versión compatible seleccionada.');continue}
+  const d=t.record.doc;
+  if(expected){
+   const wanted=expected.flatMap(r=>r.criteria.map(c=>({id:c.id,text:c.text,ra:r.id,raText:r.text})));
+   const actual=t.source==='portfolio'||t.source==='grade'?d.outcomes.flatMap(r=>r.criteria.filter(c=>t.source!=='grade'||c.slots.some(s=>s.unit===String(u.unit).trim())).map(c=>({...c,ra:r.id,raText:r.text}))):d.criteria||[];
+   const byId=new Map(actual.map(c=>[c.id,c]));
+   for(const c of wanted){
+    const a=byId.get(c.id);
+    if(!a||a.text!==c.text||(['exam','portfolio','grade'].includes(t.source)&&a.ra!==c.ra)||(['portfolio','grade'].includes(t.source)&&a.raText!==c.raText))push('error','curriculum-mismatch',t.id,'CE ausente o incompatible: '+c.id);
+   }
+   for(const a of actual)if(!wanted.some(c=>c.id===a.id))push('error','curriculum-extra',t.id,'CE no confirmado para la unidad: '+a.id);
+  }
+  if(t.source==='grade'){
+   for(const r of d.outcomes)for(const c of r.criteria)for(const slot of c.slots.filter(s=>s.unit===String(u.unit).trim())){
+    const task=report.tasks.find(x=>x.source===slot.kind);
+    if(!task){push('warning','instrument-not-selected',t.id,'Instrumento previsto no seleccionado: '+slot.kind+' / '+c.id);continue}
+    if(!task.record)continue;
+    const ok=slot.kind==='portfolio'?coverage(task.record.doc).some(x=>x.ce===c.id&&x.covered&&x.ra===r.id&&x.text===c.text):bankCoverage(task.record.doc).some(x=>x.ce===c.id&&x.ok&&x.ra===r.id)&&task.record.doc.criteria.some(x=>x.id===c.id&&x.text===c.text);
+    if(!ok)push('error','plan-coverage',task.id,'No cubre la asignación del plan: '+c.id);
+   }
+  }
+  if(['portfolio','exam','practice'].includes(t.source)){
+   const master=t.source+'|'+t.record.id;
+   if(!seenMasters.has(master)){
+    seenMasters.add(master);
+    for(const a of d.activities||d.questions||[]){
+     const key=normalizedText(a.prompt),prev=seenPrompts.get(key);
+     if(prev)push('warning','duplicate-prompt',t.id,'Enunciado idéntico: '+prev.task+'/'+prev.id+' y '+t.id+'/'+a.id+'. Comprueba si es una reutilización intencional.');
+     else seenPrompts.set(key,{task:t.id,id:a.id});
+    }
+   }
+  }
+ }
+ for(const r of rules){
+  const t=report.tasks.find(x=>x.id===r.task);
+  if(!selected.has(r.task)){push('warning','rule-inactive',r.task,'Regla sin material seleccionado: '+r.label);continue}
+  if(!t?.record)continue;
+  const found=visibleTexts(t).some(s=>s.includes(normalizedText(r.literal)));
+  if((r.mode==='contains'&&!found)||(r.mode==='forbids'&&found))push('error','literal-rule',r.task,r.label+': '+(r.mode==='contains'?'no se encuentra el literal exigido.':'aparece un literal prohibido.'));
+  else checks.push(r.task+': '+r.label+' · comprobación literal correcta.');
+ }
+ if(!rules.length)push('warning','no-facts',null,'No se han definido reglas literales del supuesto profesional.');
+ if(selected.has('activities')&&selected.has('solutions'))push('warning','manual-pair','solutions','Comprueba correspondencia ejercicio a ejercicio: los documentos editoriales no tienen identificadores de actividad compartidos.');
+ if(report.tasks.some(t=>t.source==='practice'))push('warning','formative-answers',null,'HTML/SCORM formativo incluye respuestas en el código; no usar como examen reservado.');
+ checks.push('Los maestros evaluables conservan sus validadores de cuotas y rúbricas. No se certifica corrección semántica, autoría, cálculos, ausencia de fugas ni diseño final.');
+ const counts={errors:findings.filter(f=>f.severity==='error').length,warnings:findings.filter(f=>f.severity==='warning').length,pending:findings.filter(f=>f.severity==='pending').length};
+ return {schema:'fp360.coherence.report.v1',module:String(m.module||''),unit:String(u.unit||''),base:report.base,versions:report.tasks.map(t=>({task:t.id,version:t.record?.id??null,stamp:t.stamp||'',reviewed:t.approved})),...counts,checks,findings};
 }
