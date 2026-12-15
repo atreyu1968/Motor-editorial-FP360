@@ -1,0 +1,77 @@
+{
+  "schema": "fp360.grade.plan.v1",
+  "module": "Módulo ficticio",
+  "students": [
+    {
+      "code": "A01",
+      "group": "Grupo ficticio"
+    },
+    {
+      "code": "A02",
+      "group": "Grupo ficticio"
+    },
+    {
+      "code": "A03",
+      "group": "Grupo ficticio"
+    },
+    {
+      "code": "A04",
+      "group": "Grupo ficticio"
+    },
+    {
+      "code": "A05",
+      "group": "Grupo ficticio"
+    }
+  ],
+  "rules": {
+    "moduleMin": 50,
+    "raMin": 50,
+    "ceMin": 50,
+    "requiredCEPercent": 80,
+    "requireAllRA": true,
+    "recovery": "best"
+  },
+  "outcomes": [
+    {
+      "id": "RA1",
+      "text": "Resultado ficticio, no curricular.",
+      "weight": 100,
+      "criteria": [
+        {
+          "id": "RA1.a",
+          "text": "Criterio ficticio A.",
+          "weight": 50,
+          "slots": [
+            {
+              "unit": "Unidad ficticia",
+              "kind": "portfolio",
+              "weight": 60
+            },
+            {
+              "unit": "Unidad ficticia",
+              "kind": "exam",
+              "weight": 40
+            }
+          ]
+        },
+        {
+          "id": "RA1.b",
+          "text": "Criterio ficticio B.",
+          "weight": 50,
+          "slots": [
+            {
+              "unit": "Unidad ficticia",
+              "kind": "portfolio",
+              "weight": 60
+            },
+            {
+              "unit": "Unidad ficticia",
+              "kind": "exam",
+              "weight": 40
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

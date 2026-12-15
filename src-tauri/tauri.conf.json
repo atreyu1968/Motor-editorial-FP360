@@ -1,6 +1,6 @@
 {
   "productName": "Motor Editorial FP360",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "identifier": "net.redfp360.motor.editorial",
   "build": {
     "frontendDist": "../frontend",
