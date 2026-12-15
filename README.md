@@ -1,4 +1,4 @@
-# Motor Editorial FP360 · 0.5.0 alfa
+# Motor Editorial FP360 · 0.6.0 alfa
 
 Compositor de prompts para Formación Profesional, cualquier familia, módulo y unidad. Parte del HTML universal desarrollado para el curso de IA docente.
 
@@ -30,7 +30,7 @@ Selecciona módulo, unidad y plataforma. Introduce los textos oficiales o aporta
 1. Validación de instalación, interfaz, portapapeles, guardado y exportación en Windows.
 2. Biblioteca de activos originales y versiones (implementación alfa); restauración guiada y copia ZIP por módulo pendientes.
 3. Taller editorial JSON v1: contrato de intercambio, importación, validación estructural, previsualización y versiones por unidad (implementación alfa). Contraste curricular y motor de renderizado pendientes.
-4. Motor PDF y DOCX local (alfa 0.5.0); auditoría visual automatizada pendiente.
+4. Motor PDF y DOCX local (alfa 0.6.0); auditoría visual automatizada pendiente.
 5. Presentaciones, infografías, HTML y SCORM; copias antes de salida controlada.
 6. Portafolios, pruebas objetivas y corrección por RA/CE.
 7. Integración API opcional y segura, aprobación antes de enviar archivos, límites de consumo y almacén de credenciales.
@@ -45,6 +45,10 @@ Selecciona el tipo de documento, copia su prompt JSON, pégalo en el proveedor e
 
 En Taller editorial selecciona una versión guardada y Generar PDF para revisión. El motor local jsPDF compone A4 con portada de imagen a sangre (recorte centrado sin deformación), cabecera/pie de activos originales activos, márgenes configurables, texto envuelto, tablas con cabeceras repetidas y filas divisibles, recuadros paginables y numeración. Si faltan activos aprobados o referencias, solicita confirmación y marca BORRADOR. Las imágenes se decodifican localmente y se convierten a JPEG para el PDF sin alterar el original. Los archivos finales no se sobrescriben. Usa fuentes PDF estándar WinAnsi (castellano y símbolos compatibles); rechaza caracteres no representables. La comprobación de límites geométricos no sustituye la revisión visual, accesibilidad ni contraste curricular. La exportación DOCX se genera con un motor separado que comparte las medidas editoriales. No incluye índices automáticos en esta alfa. Abre y revisa el PDF antes de distribuirlo. El bundle frontend/pdf-engine.js se genera con npm run build:pdf (automático en Tauri); el HTML fuente por sí solo no incluye el motor.
 
-## Exportación Word (alfa 0.5.0)
+## Exportación Word (alfa 0.6.0)
 
 Selecciona una versión del taller y pulsa Generar Word editable. El motor local OOXML crea un DOCX con texto, encabezados, tablas y recuadros editables, portada gráfica en la cabecera de primera página, cabecera y pie diferenciados en las páginas interiores, campos PAGE, márgenes de celda y encabezados repetibles. Usa la misma configuración geométrica que PDF; el procesador de textos resuelve la paginación, que puede diferir del PDF. El documento admite texto Unicode en OOXML; los glifos dependen de las fuentes instaladas. Si no existen activos aprobados, solo se permite borrador. El motor usa una copia JPEG preparada localmente; los originales no se modifican. Se bloquean tablas demasiado estrechas y sobrescrituras. El índice automático, la revisión renderizada en Word/LibreOffice, las pruebas con gráficos reales y la auditoría de accesibilidad siguen pendientes. Los dos bundles se generan con npm run build:editorial.
+
+## Presentaciones PowerPoint (alfa 0.6.0)
+
+Selecciona Presentación didáctica en el taller, copia el prompt JSON y guarda el contenido. También puedes convertir un documento ya guardado. Generar PowerPoint editable produce un PPTX horizontal 16:9 mediante PptxGenJS. Reutiliza una plantilla horizontal gráfica PNG/JPG/WEBP y las bandas aprobadas; si falta identidad gráfica o guía activa, exporta solo como borrador previa confirmación. Un PPTX de plantilla almacenado no se importa como tema en esta versión. Los párrafos, listas, recuadros y celdas se componen como objetos de texto y formas editables, no tablas nativas; las tablas extensas repiten la cabecera. Los originales gráficos se encajan o recortan sin deformarlos. Las notas contienen referencias curriculares y avisos, no un guion docente desarrollado. El número de diapositivas depende del contenido (máximo 200), no se garantiza la cantidad solicitada. El ajuste de texto es conservador, las comprobaciones geométricas no sustituyen el renderizado real. No se generan todavía gráficos de datos ni diagramas semánticos. Los tres motores se empaquetan localmente con npm run build:editorial.

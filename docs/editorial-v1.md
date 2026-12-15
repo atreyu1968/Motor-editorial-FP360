@@ -3,8 +3,8 @@
 Formato UTF-8 JSON, un objeto por documento. El importador admite un bloque de código JSON único, sin texto externo. Campos obligatorios y sin campos adicionales.
 
 - schema: fp360.editorial.v1
-- type: manual, guide, activities, solutions, case, unit_plan
-- audience: alumnado para manual, activities, case; profesorado para guide, solutions, unit_plan
+- type: manual, guide, activities, solutions, case, unit_plan, presentation
+- audience: alumnado para manual, activities, case, presentation; profesorado para guide, solutions, unit_plan
 - module, unit, title: texto no vacío, hasta 250 caracteres. Módulo y unidad coinciden con la configuración activa antes de guardar.
 - criteria: lista de objetos {id, text}, hasta 120, identificadores únicos (50 caracteres) y texto literal (3000). Vacía si no se han aportado criterios oficiales.
 - sections: entre 1 y 80 objetos {title, criteria, blocks}. criteria contiene identificadores declarados, sin duplicados. blocks contiene entre 1 y 120 bloques, máximo 500 por documento.

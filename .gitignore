@@ -11,3 +11,5 @@ src-tauri/icons/
 frontend/pdf-engine.js
 
 frontend/docx-engine.js
+
+frontend/pptx-engine.js
