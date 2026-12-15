@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import http from 'node:http';
+import {chromium} from 'playwright';
+import JSZip from 'jszip';
+import {pilot} from './pilot-fixture.mjs';
+
+const root=path.resolve('frontend'),out=path.resolve('audit-output');
+await fs.mkdir(out,{recursive:true});
+const server=http.createServer(async(req,res)=>{
+ try{
+  const pathname=new URL(req.url,'http://127.0.0.1').pathname;
+  const name=pathname==='/'?'index.html':pathname.slice(1);
+  if(!/^[a-zA-Z0-9_.-]+$/.test(name))throw Error('Invalid path');
+  const data=name==='blank.html'?Buffer.from('<!doctype html><title>Pilot</title>'):await fs.readFile(path.join(root,name));
+  res.writeHead(200,{'Content-Type':name.endsWith('.js')?'application/javascript':'text/html; charset=utf-8'});res.end(data);
+ }catch(e){res.writeHead(404);res.end('Not found')}
+});
+await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
+const browser=await chromium.launch({headless:true});
+const checks=[],errors=[];
+try{
+ const page=await browser.newPage({acceptDownloads:true});
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('http://127.0.0.1:'+server.address().port+'/');
+ await page.waitForFunction(()=>typeof validateEditorial==='function'&&window.FP360PRODUCTION&&window.FP360REVIEW);
+ assert.equal(await page.locator('#prodRows').count(),1);
+ assert.equal(await page.locator('#rvRows').count(),1);
+ checks.push('Carga de la interfaz y motores en Chromium');
+ const r=await page.evaluate(async({m,u,portfolio,bank,plan})=>{
+  const A=(ok,msg)=>{if(!ok)throw Error(msg)};
+  const P=window.FP360PRODUCTION,PF=window.FP360PORTFOLIO,E=window.FP360EXAM,G=window.FP360GRADE;
+  const img=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.fillStyle='#103b62';x.fillRect(0,0,w,h);x.fillStyle='#008b98';x.fillRect(0,h*.75,w,h*.25);return {data:c.toDataURL('image/jpeg',.9),width:w,height:h}};
+  const images={roles:{cover:img(595,842),wide:img(960,540),header:img(960,100),footer:img(960,70)},byName:{}};
+  const config={margin:20,vertical:25,cell:3,cellV:2.5,boxPad:4,font:11};
+  let report=await P.inspectProduction(m,u,validateEditorial);
+  u.production.contextReview=report.base;
+  for(const t of report.tasks){report=await P.inspectProduction(m,u,validateEditorial);const a=report.tasks.find(x=>x.id===t.id);A(a.ready,a.id+': '+a.error);u.production.reviews[a.id]=a.stamp}
+  report=await P.inspectProduction(m,u,validateEditorial);A(report.complete,'Producción incompleta');
+  const outputs={};for(const audience of ['alumnado','profesorado']){
+   const z=await P.buildProductionZip(report,audience,(t,a)=>P.renderProductionTask(t,a,config,images,window));
+   outputs[audience]={bytes:Array.from(new Uint8Array(z.bytes)),entries:z.entries};
+  }
+  let book={plan,records:[]};const grades=[];
+  for(let i=0;i<5;i++){
+   const student=plan.students[i].code,version='portfolio1',evidence={schema:'fp360.portfolio.evidence.v1',version,student,finished:true,answers:[
+    {id:'p1',value:i===3?'0':'84'},{id:'p2',value:i===3?'0':'1284'},{id:'p3',value:i===3?0:1},{id:'p4',value:'Respuesta ficticia'}
+   ],updated:'2026-03-26T12:00:00Z'};
+   const p=PF.assess(portfolio,version,evidence,{p4:{points:i===3?0:i===2?3:5,comment:'Valoración ficticia'}});
+   book=G.appendRecord(book,G.recordFromReport(p,m,'p'+i,evidence.updated));
+   if(i!==4){
+    const a=E.assignExam(bank,'bank1',student,1,''),delivery={...evidence,version:a.version,answers:a.questions.map(q=>({id:q.id,value:i===3?(q.correct+1)%q.options.length:q.correct}))};
+    const er=E.gradeExam(bank,'bank1',student,1,'',delivery);
+    book=G.appendRecord(book,G.recordFromReport(er,m,'e'+i,evidence.updated));
+    if(i===2){
+     const b=E.assignExam(bank,'bank1',student,2,'PILOTO-CE2'),recovery={...evidence,version:b.version,answers:b.questions.map(q=>({id:q.id,value:q.correct}))};
+     const er2=E.gradeExam(bank,'bank1',student,2,'PILOTO-CE2',recovery);book=G.appendRecord(book,G.recordFromReport(er2,m,'r'+i,evidence.updated));
+    }
+   }
+   const g=G.evaluate(book,student);grades.push({student,percent:g.percent,passed:g.passed,pending:g.pending});
+  }
+  A(grades[0].percent===100&&grades[1].percent===100&&grades[2].percent===94&&grades[3].percent===0&&grades[4].percent===null,'Resultados inesperados '+JSON.stringify(grades));
+  A(grades[3].passed===false&&grades[4].passed===null,'Estados incorrectos');
+  return {outputs,grades,csv:G.exportCsv(book),tasks:report.tasks.map(t=>t.id)};
+ },pilot());
+ checks.push('13 tareas con dependencias y revisión simulada','Producción con motores reales y originales JPEG sintéticos','Cinco alumnos: corrección, importación, recuperación y calificación');
+ for(const [audience,o] of Object.entries(r.outputs)){
+  const bytes=Buffer.from(o.bytes);await fs.writeFile(path.join(out,audience+'.zip'),bytes);const z=await JSZip.loadAsync(bytes);
+  const manifest=JSON.parse(await z.file('MANIFIESTO.json').async('string'));assert.equal(manifest.audience,audience);assert.equal(manifest.entries.length,o.entries.length);
+  for(const f of manifest.entries){const content=await z.file(f.file).async('nodebuffer');assert.equal(content.length,f.bytes);
+   if(f.file.endsWith('.pdf'))assert.equal(content.subarray(0,5).toString(),'%PDF-');
+   if(f.file.endsWith('.docx'))assert.ok((await JSZip.loadAsync(content)).file('word/document.xml'));
+   if(f.file.endsWith('.pptx'))assert.ok((await JSZip.loadAsync(content)).file('ppt/presentation.xml'));
+  }
+  if(audience==='alumnado'){
+   assert.ok(!Object.keys(z.files).some(n=>/RESERVADO|solucionario|banco/i.test(n)));
+   const pf=await z.file('portfolio/portafolio.html').async('string');assert.ok(!pf.includes('SOLUCION_RESERVADA_PILOTO'));assert.ok(!pf.includes('"correct":'));
+   const inf=await JSZip.loadAsync(await z.file('infographic/infografias.zip').async('nodebuffer'));
+   const png=await inf.file('PNG/infografia_001.png').async('nodebuffer');assert.equal(png.readUInt32BE(16),1920);assert.equal(png.readUInt32BE(20),1080);
+   assert.ok(inf.file('SVG/infografia_001.svg'));assert.ok(inf.file('Coleccion_REVISION.pdf'));
+   const scorm=await JSZip.loadAsync(await z.file('scorm/SCORM.zip').async('nodebuffer'));assert.match(await scorm.file('imsmanifest.xml').async('string'),/1\.2/);
+   const p=await browser.newPage({acceptDownloads:true});p.on('pageerror',e=>errors.push(e.message));
+   await p.goto('http://127.0.0.1:'+server.address().port+'/blank.html');
+   await p.setContent(pf);await p.locator('#student').fill('PILOTO_NAVEGADOR');await p.locator('#start').click();
+   await p.locator('#activities input').nth(0).fill('84');await p.locator('#activities input').nth(1).fill('1284');
+   await p.locator('#activities input[type=radio]').nth(1).check();await p.locator('#activities textarea').fill('Respuesta ficticia');
+   assert.equal(await p.locator('#finish').isDisabled(),true);
+   const download=async()=>{const promise=p.waitForEvent('download');await p.locator('#download').click();return (await promise).path()};
+   const copy=await download();await p.locator('#verifyFile').setInputFiles(await copy);await p.waitForFunction(()=>!document.getElementById('finish').disabled);
+   p.once('dialog',d=>d.accept());await p.locator('#finish').click();assert.equal(await p.locator('#exit').isDisabled(),true);
+   const final=await download();await p.locator('#verifyFile').setInputFiles(await final);await p.waitForFunction(()=>!document.getElementById('exit').disabled);
+   const ev=JSON.parse(await fs.readFile(await final,'utf8'));assert.equal(ev.finished,true);assert.equal(ev.answers[0].value,'84');
+   await p.locator('#exit').click();await p.close();
+   checks.push('PNG real 1920 × 1080, SVG, PDF recopilatorio y manifiesto SCORM','Portafolio en navegador: descarga real, verificación, finalización y salida');
+  }else{
+   assert.ok(z.file('exam/banco_RESERVADO.json'));assert.ok(z.file('portfolio/maestro_RESERVADO.json'));
+   const rules=await z.file('grade/reglas_RESERVADO.json').async('string');assert.ok(!rules.includes('FICTICIO_'));assert.ok(!rules.includes('"students"'));
+  }
+ }
+ assert.deepEqual(errors,[]);
+ await fs.writeFile(path.join(out,'calificaciones-ficticias.csv'),r.csv);
+ await fs.writeFile(path.join(out,'resultado.json'),JSON.stringify({status:'PASS',checks,grades:r.grades,tasks:r.tasks,limitations:['Currículo sintético, no validación oficial','Chromium, no WebView2 instalado','Sin revisión visual de PDF/Office ni piloto Moodle','Sin llamadas API reales']},null,2));
+ console.log(JSON.stringify({checks,grades:r.grades},null,2));
+}catch(e){
+ await fs.writeFile(path.join(out,'resultado.json'),JSON.stringify({status:'FAIL',checks,error:String(e),errors},null,2));throw e;
+}finally{await browser.close();await new Promise(ok=>server.close(ok))}

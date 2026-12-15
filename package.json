@@ -1,6 +1,6 @@
 {
   "name": "motor-editorial-fp360",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "scripts": {
     "tauri": "tauri",
@@ -15,11 +15,13 @@
     "build:exam": "esbuild editorial/exam.mjs --bundle --platform=browser --format=iife --global-name=FP360EXAM --outfile=frontend/exam-engine.js --minify",
     "build:gradebook": "esbuild editorial/gradebook.mjs --bundle --platform=browser --format=iife --global-name=FP360GRADE --outfile=frontend/gradebook-engine.js --minify",
     "build:production": "esbuild editorial/production.mjs --bundle --platform=browser --format=iife --global-name=FP360PRODUCTION --outfile=frontend/production-engine.js --minify",
-    "build:review": "esbuild editorial/review.mjs --bundle --platform=browser --format=iife --global-name=FP360REVIEW --outfile=frontend/review-engine.js --minify"
+    "build:review": "esbuild editorial/review.mjs --bundle --platform=browser --format=iife --global-name=FP360REVIEW --outfile=frontend/review-engine.js --minify",
+    "audit:pilot": "node audit/run-pilot.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "playwright": "^1.51.1"
   },
   "dependencies": {
     "jspdf": "^3.0.0",

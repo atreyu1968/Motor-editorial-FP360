@@ -4,7 +4,7 @@ import JSZip from 'jszip';
 import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip} from '../editorial/production.mjs';
 const mk=()=>{
  const m={id:'m',module:'M',sources:'Fuente contrastada',approved:true,identity:'existing',assetInventory:'Activos v1'};
- const doc=type=>({module:'M',unit:'U',type,title:type,criteria:[{id:'a',text:'CE literal'}],sections:[]});
+ const doc=type=>({module:'M',unit:'U',type,title:type,criteria:[{id:'a',text:'CE literal'}],sections:[{criteria:['a'],blocks:[]}]});
  const u={id:'u',unit:'U',ra:'RA literal',ce:'CE literal',contents:'Contenido',selected:['manual','slides'],editorialDocs:['manual','guide','presentation'].map(type=>({id:type,created:'2026-01-01',doc:doc(type)})),production:normalizeProduction(undefined)};
  u.production.choices={manual:'manual',guide:'guide',presentation:'presentation'};
  return {m,u};

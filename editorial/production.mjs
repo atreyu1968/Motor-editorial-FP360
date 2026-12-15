@@ -31,7 +31,7 @@ export function normalizeProduction(raw){
  return {choices,reviews,contextReview};
 }
 const pick=(o,keys)=>Object.fromEntries(keys.map(k=>[k,o[k]??null]));
-const moduleFields=['id','family','cycle','module','code','year','territory','sources','assessment','identity','assets','approved','assetInventory','margin','vertical','cell','cellV','boxPad','font','style'];
+const moduleFields=['id','family','cycle','module','code','year','territory','sources','assessment','audience','identity','assets','approved','assetInventory','margin','vertical','cell','cellV','boxPad','font','style'];
 const unitFields=['id','unit','hours','ra','ce','contents','scenario','constraints','extras','activityCount','slideCount','infoCount','questionCount','selected'];
 async function hash(v){
  if(!globalThis.crypto?.subtle)throw Error('No hay SHA-256 disponible en este entorno.');
@@ -55,6 +55,8 @@ function validateSelected(d,r,m,u,validateEditorial){
  if(d.source==='editorial'){
   validateEditorial(r.doc);if(!r.doc.criteria.length)throw Error('Sin CE declarados.');
   if(r.doc.criteria.some(c=>!String(u.ce||'').includes(c.text)))throw Error('Contrasta los CE literales con la unidad.');
+  const used=new Set(r.doc.sections.flatMap(s=>s.criteria||[]));
+  if(r.doc.criteria.some(c=>!used.has(c.id)))throw Error('CE declarado sin sección vinculada.');
  }
  if(d.source==='practice'){
   validatePractice(r.doc);if(!r.doc.criteria.length||r.doc.criteria.some(c=>!String(u.ce||'').includes(c.text)||!r.doc.questions.some(q=>q.criteria.includes(c.id))))throw Error('CE sin respaldo literal o sin actividad.');
@@ -114,4 +116,25 @@ export async function buildProductionZip(report,audience,generate){
  const bytes=await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'});
  if(bytes.byteLength>48*1024*1024)throw Error('ZIP superior a 48 MiB.');
  return {bytes,entries};
+}
+
+// Shared by the Windows application and the real-browser integration audit.
+export async function renderProductionTask(t,aud,config,images,motors){
+ if(!['alumnado','profesorado'].includes(aud)||!(t.audience===aud||t.audience==='both'||(aud==='profesorado'&&['practice','scorm'].includes(t.id))))throw Error('Destinatario incompatible con el material.');
+   const d=t.record.doc,id=t.record.id,folder=t.id;
+   const file=(name,data)=>({name:folder+'/'+name,data});
+   if(t.source==='editorial'){
+    if(t.id==='presentation')return [file('presentacion.pptx',(await motors.FP360PPTX.generatePptx(d,config,images,{draft:false})).bytes)];
+    if(t.id==='infographic')return [file('infografias.zip',(await motors.FP360INFO.generateInfographicPack(d,config,images,{draft:false})).bytes)];
+    const pdf=motors.FP360PDF.generatePdf(d,config,images,{draft:false}),docx=await motors.FP360DOCX.generateDocx(d,config,images,{draft:false});
+    return [file('documento.pdf',pdf.bytes),file('documento.docx',docx.bytes)];
+   }
+   if(t.source==='practice'){
+    if(aud==='profesorado')return [file('maestro_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))];
+    const scorm=t.id==='scorm';return [file(scorm?'SCORM.zip':'practica.html',(await motors.FP360PRACTICE.generatePractice(d,id,images,{scorm,draft:false})).bytes)];
+   }
+   if(t.source==='portfolio')return aud==='profesorado'?[file('maestro_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))]:[file('portafolio.html',motors.FP360PORTFOLIO.buildPortfolioHtml(d,id,images,false))];
+   if(t.source==='exam')return [file('banco_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))];
+   if(t.source==='grade')return [file('reglas_RESERVADO.json',JSON.stringify({schema:'fp360.production.grade-rules.v1',...d},null,2))];
+   throw Error('Material no admitido.');
 }
