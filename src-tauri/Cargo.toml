@@ -1,6 +1,6 @@
 [package]
 name = "motor-editorial-fp360"
-version = "0.17.0"
+version = "0.18.0"
 edition = "2021"
 
 [build-dependencies]
@@ -13,6 +13,7 @@ serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 base64 = "0.22"
 tempfile = "3"
+fs2 = "0.4"
 rusqlite = { version = "0.32", features = ["bundled"] }
 arboard = { version = "3", default-features = false }
 open = "5"

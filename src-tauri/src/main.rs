@@ -310,9 +310,17 @@ async fn export_production(payload:String,audience:String)->R<bool>{
     tmp.as_file().sync_all().map_err(err)?;tmp.persist_noclobber(path).map_err(err)?;Ok(true)
 }
 mod api;
+mod restore;
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![load_library,save_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook,export_production,api::api_generate])
+        .manage(restore::RestoreState::default())
+        .setup(|app| {
+            let dir=app.path().app_data_dir()?;std::fs::create_dir_all(&dir)?;
+            let lock=std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dir.join("fp360.instance.lock"))?;
+            fs2::FileExt::try_lock_exclusive(&lock).map_err(|_|std::io::Error::new(std::io::ErrorKind::AlreadyExists,"Motor Editorial FP360 ya está abierto. Cierra la otra instancia."))?;
+            app.manage(lock);Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![load_library,save_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook,export_production,api::api_generate,restore::inspect_restore,restore::apply_restore,restore::cancel_restore])
         .run(tauri::generate_context!())
         .expect("Error al iniciar Motor Editorial FP360");
 }
