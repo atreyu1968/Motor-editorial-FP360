@@ -1,0 +1,9 @@
+node_modules/
+src-tauri/target/
+src-tauri/icons/
+*.sqlite3
+*.sqlite3-*
+.env
+.env.*
+*.pem
+*.pfx

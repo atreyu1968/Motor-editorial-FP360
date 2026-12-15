@@ -1,0 +1,10 @@
+{
+  "identifier": "main-local",
+  "description": "Permisos mínimos de la ventana local",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default"
+  ]
+}
