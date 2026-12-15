@@ -1,6 +1,6 @@
 {
   "productName": "Motor Editorial FP360",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "identifier": "net.redfp360.motor.editorial",
   "build": {
     "frontendDist": "../frontend",
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Motor Editorial FP360 · Alfa 0.24.0",
+        "title": "Motor Editorial FP360 · Alfa 0.25.0",
         "width": 1320,
         "height": 850,
         "minWidth": 720,

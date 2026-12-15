@@ -78,6 +78,7 @@ export async function inspectProduction(m,u,validateEditorial){
  const tasks=[];
  for(const d of selected){
   const options=versions(d,m,u),chosen=options.find(r=>r.id===p.choices[d.id]);
+  const compatible=options.filter(r=>{try{validateSelected(d,r,m,u,validateEditorial);return true}catch{return false}}).map(r=>r.id);
   let record=null,error='';
   try{record=validateSelected(d,chosen,m,u,validateEditorial)}catch(e){error=e.message||String(e)}
   const deps=[...new Set(['unit_plan',...d.deps])].filter(k=>k!==d.id&&selected.some(s=>s.id===k));
@@ -87,7 +88,7 @@ export async function inspectProduction(m,u,validateEditorial){
   const stamp=record?await hash([base,d.id,record.id,record.doc,upstream.map(t=>t?.stamp||null)]):'';
   const approved=ready&&!!stamp&&p.reviews[d.id]===stamp;
   const status=approved?'revisado':!record?'pendiente':!ready?'bloqueado':p.reviews[d.id]?'desactualizado':'por revisar';
-  tasks.push({...d,options:options.map(r=>({id:r.id,title:r.doc.title,created:r.created})),record,stamp,approved,ready,status,error,deps});
+  tasks.push({...d,options:options.map(r=>({id:r.id,title:r.doc.title,created:r.created})),compatible,record,stamp,approved,ready,status,error,deps});
  }
  return {base,contextReady,contextApproved,identityReady,tasks,complete:selected.length>0&&contextApproved&&identityReady&&tasks.every(t=>t.approved)};
 }
@@ -137,4 +138,24 @@ export async function renderProductionTask(t,aud,config,images,motors){
    if(t.source==='exam')return [file('banco_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))];
    if(t.source==='grade')return [file('reglas_RESERVADO.json',JSON.stringify({schema:'fp360.production.grade-rules.v1',...d},null,2))];
    throw Error('Material no admitido.');
+}
+
+// The sequential workflow is derived from the same authoritative report as ZIP export.
+// It never writes an approval or chooses a version implicitly.
+export function nextProductionAction(report){
+ const done=report.tasks.filter(t=>t.approved).length,total=report.tasks.length;
+ const next=(kind,label,task=null)=>({kind,label,task,done,total});
+ if(!total)return next('selection','Selecciona los materiales que necesita esta unidad.');
+ if(!report.contextReady)return next('context','Completa módulo, fuentes, unidad y referencias curriculares.');
+ if(!report.identityReady)return next('identity','Revisa y aprueba la identidad y los originales gráficos.');
+ if(!report.contextApproved)return next('confirm-context','Contrasta y confirma el contexto de producción.');
+ if(report.complete)return next('complete','Unidad revisada. Genera los paquetes correspondientes.');
+ const t=report.tasks.find(t=>!t.approved);
+ if(!t)return next('blocked','Actualiza la matriz de producción.');
+ if(t.deps.some(id=>!report.tasks.find(x=>x.id===id)?.approved))return next('blocked','Revisa las dependencias antes de continuar.',t.id);
+ if(t.source==='grade'&&!t.record)return next('grade','Configura el plan de evaluación del módulo.',t.id);
+ if(!t.record&&t.compatible.length)return next('reuse','Selecciona una versión compatible ya guardada: '+t.title,t.id);
+ if(!t.record)return next('generate','Prepara o completa el material: '+t.title,t.id);
+ if(t.ready)return next('review','Revisa la versión seleccionada: '+t.title,t.id);
+ return next('blocked','Comprueba el estado de '+t.title,t.id);
 }

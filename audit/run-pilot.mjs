@@ -130,6 +130,23 @@ try{
  await page.locator('#pfSave').click();
  checks.push('Generación por lotes en interfaz: 2 lotes, validación, maestro completo y guardado');
 
+ // Isolated UI fixture: no actual originals or institutional approval.
+ await page.evaluate(()=>{const m=M(),u=U();u.selected=['portfolio'];m.approved=true;m.identity='existing';m.assetInventory='Original sintético de auditoría';u.production={choices:{},reviews:{},contextReview:''};});
+ await open('production');await page.waitForFunction(()=>document.getElementById('prodNextLabel').textContent.includes('contexto de producción'));
+ page.once('dialog',d=>d.accept());await page.locator('#prodNext').click();
+ await page.waitForFunction(()=>document.getElementById('prodNextLabel').textContent.includes('versión compatible'));
+ const select=page.locator('[data-production-task="portfolio"] select');
+ const candidates=await select.locator('option').allTextContents();assert.ok(candidates.some(x=>x.includes('compatible')));
+ const value=await select.locator('option').evaluateAll(o=>o.filter(x=>x.textContent.includes(' · compatible')).at(-1).value);await select.selectOption(value);
+ await page.waitForFunction(()=>document.getElementById('prodNextLabel').textContent.includes('Revisa la versión'));
+ await page.locator('#prodNext').click();assert.equal(await page.locator('[data-workspace="portfolio"]').isVisible(),true);assert.equal(await page.locator('#pfHistory').inputValue(),value);
+ await open('production');await page.waitForFunction(()=>document.getElementById('prodNextLabel').textContent.includes('Revisa la versión'));
+ page.once('dialog',d=>d.accept());await page.locator('[data-production-task="portfolio"]').getByRole('button',{name:'Confirmar revisión de contenido',exact:true}).click();
+ await page.waitForFunction(()=>document.getElementById('prodNextLabel').textContent.includes('Unidad revisada'));
+ assert.equal(await page.locator('#prodNext').isDisabled(),true);
+ checks.push('Itinerario secuencial: selección de maestro existente, revisión explícita y fin sin regeneración');
+
+
 
 
 
