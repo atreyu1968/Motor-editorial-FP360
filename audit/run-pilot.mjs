@@ -54,6 +54,35 @@ try{
  await open('home');
  checks.push('Escritorio: 17 áreas, navegación, búsqueda, borradores, altas y modo ponente; capturas 1366 y 390');
 
+
+ const sample=pilot();
+ await open('portfolio');
+ const pf=structuredClone(sample.portfolio);pf.module='Proyecto de auditoría UI';pf.unit='Unidad de auditoría UI';
+ await page.locator('#pfInput').fill(JSON.stringify(pf));
+ await page.locator('#visual-pfInput summary').click();await page.locator('#visual-load-pfInput').click();
+ await page.locator('#visual-body-pfInput').getByLabel('Respuesta numérica',{exact:true}).fill('85');
+ await page.locator('#visual-body-pfInput').getByRole('button',{name:'Aplicar elemento al borrador',exact:true}).click();
+ assert.equal(JSON.parse(await page.locator('#pfInput').inputValue()).activities[0].answer,85);
+ await page.locator('#pfSave').click();assert.match(await page.locator('#pfStatus').innerText(),/Versión incorporada/);
+ await open('exam');
+ const bank=structuredClone(sample.bank);bank.module=pf.module;bank.unit=pf.unit;
+ await page.locator('#exInput').fill(JSON.stringify(bank));await page.locator('#visual-exInput summary').click();await page.locator('#visual-load-exInput').click();
+ await page.locator('#visual-body-exInput').getByLabel('Intentos',{exact:true}).fill('1');
+ await page.locator('#visual-body-exInput').getByRole('button',{name:'Aplicar política y cuotas al borrador',exact:true}).click();
+ assert.equal(JSON.parse(await page.locator('#exInput').inputValue()).policy.attempts,1);
+ await page.locator('#visual-body-exInput').getByLabel('Enunciado',{exact:true}).fill('Pregunta modificada en el editor visual');
+ await page.locator('#visual-body-exInput').getByRole('button',{name:'Aplicar elemento al borrador',exact:true}).click();
+ assert.equal(JSON.parse(await page.locator('#exInput').inputValue()).questions[0].prompt,'Pregunta modificada en el editor visual');
+ await page.locator('#exSave').click();assert.match(await page.locator('#exStatus').innerText(),/Banco guardado/);
+ await open('grade');
+ const plan=structuredClone(sample.plan);plan.module=pf.module;for(const r of plan.outcomes)for(const c of r.criteria)for(const slot of c.slots)slot.unit=pf.unit;
+ await page.locator('#gbPlan').fill(JSON.stringify(plan));await page.locator('#visual-gbPlan summary').click();await page.locator('#visual-load-gbPlan').click();
+ await page.locator('#visual-body-gbPlan').getByLabel('CE superados exigidos (%)',{exact:true}).fill('70');
+ await page.locator('#visual-body-gbPlan').getByRole('button',{name:'Aplicar reglas al borrador',exact:true}).click();
+ assert.equal(JSON.parse(await page.locator('#gbPlan').inputValue()).rules.requiredCEPercent,70);
+ await page.screenshot({path:path.join(out,'editor-ponderaciones.png'),fullPage:true});
+ await open('home');checks.push('Editores visuales: modificación de actividad, banco, reglas y guardado de nuevas versiones');
+
  const r=await page.evaluate(async({m,u,portfolio,bank,plan})=>{
   const A=(ok,msg)=>{if(!ok)throw Error(msg)};
   const P=window.FP360PRODUCTION,PF=window.FP360PORTFOLIO,E=window.FP360EXAM,G=window.FP360GRADE;
