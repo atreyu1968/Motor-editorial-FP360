@@ -115,6 +115,22 @@ try{
  await page.locator('#pfInput').fill('');
  checks.push('Generador guiado manual: contexto confirmado, rechazo de CE alterado y traslado válido');
 
+ await open('api');
+ await page.locator('#genTask').selectOption('portfolio');await page.locator('#genCount').fill('2');
+ await page.locator('#batchPanel summary').click();await page.locator('#batchTitle').fill('Portafolio por lotes');await page.locator('#batchSize').fill('1');await page.locator('#batchInstructions').fill('Resuelve.');
+ await page.locator('#batchStart').click();
+ for(let i=0;i<2;i++){
+  page.once('dialog',d=>d.accept());await page.locator('#batchNext').click();
+  const response=await page.evaluate(()=>{const b=U().batch,r=window.FP360VISUAL.batchRequest(b,M(),U());return {schema:'fp360.batch.response.v1',request:r.id,items:r.slots.map(a=>({...a,kind:'number',difficulty:'basic',prompt:'Ejercicio de auditoría '+a.id,points:1,answer:4,tolerance:0,unit:''}))}});
+  await page.locator('#batchResponse').fill(JSON.stringify(response));page.once('dialog',d=>d.accept());await page.locator('#batchAccept').click();
+  assert.match(await page.locator('#batchProgress').innerText(),new RegExp((i+1)+'/2'));
+ }
+ await page.locator('#batchFinish').click();
+ assert.equal(await page.locator('[data-workspace="portfolio"]').isVisible(),true);assert.equal(JSON.parse(await page.locator('#pfInput').inputValue()).activities.length,2);
+ await page.locator('#pfSave').click();
+ checks.push('Generación por lotes en interfaz: 2 lotes, validación, maestro completo y guardado');
+
+
 
 
  const r=await page.evaluate(async({m,u,portfolio,bank,plan})=>{
