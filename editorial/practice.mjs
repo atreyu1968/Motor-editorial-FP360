@@ -70,7 +70,7 @@ function learnerRuntime(doc,pid,scorm,R){
  'use strict';
  const $=id=>document.getElementById(id);
  const fresh=()=>({v:1,p:pid,a:doc.questions.map(()=>null),done:false});
- let state=fresh(),api=null,learner='',verified='',closed=false,blocked=false,initialized=false,dirty=false;
+ let state=fresh(),api=null,learner='',verified='',closed=false,blocked=false,initialized=false,dirty=false,evidenceOnly=false;
  const localKey='fp360.practice.'+pid;
  const canonical=()=>JSON.stringify({schema:'fp360.practice.backup.v1',package:pid,mode:scorm?'scorm12':'html',learner,state});
  function message(s,bad=false){$('status').textContent=s;$('status').classList.toggle('bad',bad)}
@@ -112,7 +112,7 @@ function learnerRuntime(doc,pid,scorm,R){
     }else if(state.done)throw Error('Estado de finalización inconsistente; consulta al docente');
    }else{
     try{const raw=localStorage.getItem(localKey);if(raw)state=R.validateState(JSON.parse(raw),doc.questions,pid)}
-    catch(e){blocked=true;message('No se pudo recuperar el progreso local: '+e.message+'. Importa una copia válida para recuperar la práctica.',true)}
+    catch(e){if(e.name==='SecurityError'||e.name==='QuotaExceededError'){dirty=true;message('Almacenamiento local no disponible. Trabaja con copias JSON.',true)}else{blocked=true;message('No se pudo recuperar el progreso local: '+e.message+'. Importa una copia válida para recuperar la práctica.',true)}}
    }
   }catch(e){blocked=true;message('Actividad bloqueada: '+e.message+'. No se sobrescribirá el estado existente.',true)}
  }
@@ -121,7 +121,7 @@ function learnerRuntime(doc,pid,scorm,R){
   const score=R.score(doc.questions,state.a);$('progress').textContent=score.answered+' de '+score.total+' respondidas';
   $('score').textContent='Aciertos actuales: '+score.correct+' / '+score.total+' ('+score.percent+' %). Resultado formativo.';
   $('close').disabled=blocked||closed||verified!==canonical();
-  $('download').disabled=closed||(blocked&&scorm);$('verify').disabled=closed||(blocked&&scorm);
+  $('download').disabled=closed||(blocked&&scorm&&!evidenceOnly);$('verify').disabled=closed||(blocked&&scorm&&!evidenceOnly);
   $('restore').disabled=closed||state.done||scorm;
   $('complete').disabled=blocked||closed||state.done||score.answered!==score.total||verified!==canonical();
   $('verifyStatus').textContent=verified===canonical()?'Copia actual verificada.':'Copia pendiente o desactualizada.';
@@ -153,6 +153,7 @@ function learnerRuntime(doc,pid,scorm,R){
   });refresh();
  }
  function download(){
+  if(closed||(blocked&&scorm&&!evidenceOnly))return;
   const data=canonical(),url=URL.createObjectURL(new Blob([data],{type:'application/json'})),a=el('a');
   a.href=url;a.download='FP360_copia_practica.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
   message('Selecciona el archivo JSON descargado para verificar la copia actual.');
@@ -165,7 +166,7 @@ function learnerRuntime(doc,pid,scorm,R){
  $('download').onclick=download;
  $('verify').onclick=()=>$('verifyFile').click();
  $('verifyFile').onchange=async()=>{
-  const f=$('verifyFile').files[0];$('verifyFile').value='';if(!f)return;
+  const f=$('verifyFile').files[0];$('verifyFile').value='';if(!f||closed||(blocked&&scorm&&!evidenceOnly))return;
   try{if(f.size>100000)throw Error('Copia demasiado grande');const raw=await f.text(),s=decodeBackup(raw);if(JSON.stringify(s)!==JSON.stringify(state))throw Error('Copia no coincide con el progreso actual');verified=canonical();message('Copia descargada y verificada.')}
   catch(e){verified='';message('Verificación fallida: '+e.message,true)}refresh();
  };
@@ -186,10 +187,12 @@ function learnerRuntime(doc,pid,scorm,R){
     set('cmi.core.score.min','0');set('cmi.core.score.max','100');set('cmi.core.score.raw',s.percent);
     set('cmi.suspend_data',JSON.stringify(state));set('cmi.core.lesson_status','completed');set('cmi.core.exit','suspend');
     if(!yes(call('LMSCommit','')))throw Error('Finalización LMS no confirmada');
-   }else localStorage.setItem(localKey,JSON.stringify(state));
+   }else{
+    try{localStorage.setItem(localKey,JSON.stringify(state))}catch(e){dirty=true;message('Finalizada en memoria: conserva y verifica la copia final. No se pudo guardar localmente.',true);render();return}
+   }
    dirty=false;message('Práctica finalizada. Descarga y verifica la copia final antes de salir.');
   }catch(e){
-   if(scorm){blocked=true;message('Finalización no confirmada. No modifiques el intento; conserva evidencias y avisa al docente: '+e.message,true)}
+   if(scorm){blocked=true;evidenceOnly=true;message('Finalización no confirmada. No modifiques el intento; conserva evidencias y avisa al docente: '+e.message,true)}
    else{state=previous;dirty=true;message('No se ha podido guardar la finalización: '+e.message,true)}
   }render();
  };
