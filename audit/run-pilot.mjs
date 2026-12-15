@@ -83,6 +83,25 @@ try{
  await page.screenshot({path:path.join(out,'editor-ponderaciones.png'),fullPage:true});
  await open('home');checks.push('Editores visuales: modificación de actividad, banco, reglas y guardado de nuevas versiones');
 
+ await open('module');await page.locator('#sources').fill('Fuente ficticia de auditoría');
+ await open('unit');await page.locator('#curriculumForm summary').click();
+ await page.locator('#curriculumRows').getByLabel('Código RA',{exact:true}).fill('RA1');
+ await page.locator('#curriculumRows').getByLabel('RA: texto literal',{exact:true}).fill('Resultado de auditoría');
+ await page.locator('#curriculumRows').getByLabel('Código CE',{exact:true}).fill('CE1');
+ await page.locator('#curriculumRows').getByLabel('CE: texto literal',{exact:true}).fill('Criterio de auditoría');
+ page.once('dialog',d=>d.accept());await page.locator('#curriculumSave').click();
+ assert.match(await page.locator('#curriculumStatus').innerText(),/Ficha guardada/);
+ await open('portfolio');await page.locator('#start-pfInput summary').click();await page.locator('#startPfTitle').fill('Desde cero');await page.locator('#startPfInstructions').fill('Resuelve la actividad');
+ page.once('dialog',d=>d.accept());await page.locator('#start-go-pfInput').click();
+ const form=page.locator('#visual-body-pfInput');await form.getByLabel('Tipo',{exact:true}).selectOption('number');
+ await form.getByLabel('Enunciado',{exact:true}).fill('Calcula 2+2');
+ await form.getByLabel('Respuesta numérica',{exact:true}).fill('4');
+ await form.getByRole('button',{name:'Aplicar elemento al borrador',exact:true}).click();
+ assert.equal(JSON.parse(await page.locator('#pfInput').inputValue()).activities[0].answer,4);
+ await page.locator('#pfSave').click();assert.match(await page.locator('#pfStatus').innerText(),/Versión incorporada/);
+ checks.push('Ficha curricular confirmada y creación del primer portafolio desde formulario');
+
+
  const r=await page.evaluate(async({m,u,portfolio,bank,plan})=>{
   const A=(ok,msg)=>{if(!ok)throw Error(msg)};
   const P=window.FP360PRODUCTION,PF=window.FP360PORTFOLIO,E=window.FP360EXAM,G=window.FP360GRADE;

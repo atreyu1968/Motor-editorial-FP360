@@ -24,3 +24,18 @@ test('Plan: pesos exactos por CE, 60/40 por CE, sin cambiar textos ni asignacion
  for(const r of d.outcomes)for(const c of r.criteria){assert.ok(Math.abs(r.weight*c.weight/100-100/41)<1e-8);assert.deepEqual(c.slots.map(s=>s.weight),[60,40])}
  const bad=structuredClone(p);bad.outcomes[0].criteria[0].slots=[{...bad.outcomes[0].criteria[0].slots[0],weight:100}];assert.throws(()=>editPlan(bad,bad.rules,{portfolioPercent:60}),/no tiene ambos/);
 });
+
+test('Desde cero: currículo confirmado, primer elemento real y plan sin JSON manual',async()=>{
+ const V=await import('../editorial/visual.mjs');
+ const c={module:'M',source:'Fuente contrastada',outcomes:[{id:'RA1',text:'Resultado aportado',criteria:[{id:'CE1',text:'Criterio aportado'}]}]};
+ const u={unit:'U',curriculum:V.normalizeCurriculum(c),...V.curriculumText(c)},m={module:'M',sources:c.source,units:[u]};
+ const p=V.starter(m,u,'portfolio',{title:'Portafolio',instructions:'Resuelve',minimumPerCE:1});assert.equal(p.activities.length,0);
+ const d=V.firstItem(p,{id:'a1',ce:'CE1',kind:'number',difficulty:'basic',prompt:'Calcula 2+2',points:1,answer:4,tolerance:0,unit:''});assert.equal(d.activities.length,1);
+ const e=V.starter(m,u,'exam',{title:'Banco',minutes:30,penalty:.25,passPercent:50});
+ assert.equal(V.firstItem(e,{id:'q1',ce:'CE1',prompt:'Pregunta',options:['A','B'],correct:0}).questions.length,1);
+ const rules={moduleMin:50,raMin:50,ceMin:50,requiredCEPercent:0,requireAllRA:true,recovery:'best'};
+ const plan=V.planFromCurricula(m,[{code:'A01',group:'G'}],rules,60);
+ assert.deepEqual(plan.outcomes[0].criteria[0].slots.map(s=>s.weight),[60,40]);
+ m.units.push({...u,unit:'U2'});assert.deepEqual(V.planFromCurricula(m,[{code:'A01',group:'G'}],rules,60).outcomes[0].criteria[0].slots.map(s=>s.weight),[30,20,30,20]);
+ m.sources='Nueva fuente';assert.throws(()=>V.confirmedCurriculum(m,u),/cambiado/);
+});
