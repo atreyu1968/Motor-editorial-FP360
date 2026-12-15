@@ -26,3 +26,14 @@ test('Motor de composición y aislamiento',()=>{
  assert.equal(run("provider()"),"DeepSeek");
  assert.ok(run("M().assets==='portada-A.png'"));
 });
+
+test('Inventario activo y revocación de aprobación',()=>{
+ const cut=script.indexOf('for(const f of [...mFields,...uFields]){$(f).addEventListener');
+ const c=vm.createContext({window:{},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
+ vm.runInContext(script.slice(0,cut),c);const run=s=>vm.runInContext(s,c);
+ run("M().approved=true; const a={role:'cover',name:'portada.png',version:2,sha256:'abc',active:true}; const old={...a,name:'antigua.png',active:false};");
+ assert.ok(run("acceptAssetInventory(M(),[a,old])"));assert.equal(run("M().approved"),false);
+ assert.ok(run("promptFor('manual').includes('portada.png')"));assert.ok(!run("promptFor('manual').includes('antigua.png')"));
+ run("M().approved=true");assert.equal(run("acceptAssetInventory(M(),[a,old])"),false);assert.equal(run("M().approved"),true);
+ run("state=normalize(JSON.parse(JSON.stringify(state)))");assert.ok(run("M().assetInventory.includes('portada.png')"));
+});

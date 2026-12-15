@@ -3,6 +3,9 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use tauri::Manager;
 use std::path::Path;
+use std::io::Read;
+use sha2::{Digest, Sha256};
+use serde::Serialize;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 type R<T> = Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String { e.to_string() }
@@ -11,6 +14,15 @@ fn database(path: &Path) -> R<Connection> {
     let c = Connection::open(path).map_err(err)?;
     c.busy_timeout(std::time::Duration::from_secs(5)).map_err(err)?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS library (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL, updated_at TEXT NOT NULL);").map_err(err)?;
+    c.execute_batch("CREATE TABLE IF NOT EXISTS assets (
+        id INTEGER PRIMARY KEY,
+        module_id TEXT NOT NULL, role TEXT NOT NULL, slot TEXT NOT NULL,
+        name TEXT NOT NULL, version INTEGER NOT NULL, sha256 TEXT NOT NULL,
+        size INTEGER NOT NULL, active INTEGER NOT NULL CHECK(active IN (0,1)),
+        data BLOB NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(module_id,slot,version)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS assets_one_active ON assets(module_id,slot) WHERE active=1;").map_err(err)?;
     Ok(c)
 }
 fn connect(app: &tauri::AppHandle) -> R<Connection> {
@@ -63,9 +75,107 @@ async fn export_text(name: String, content: String) -> R<bool> {
     let path = rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await;
     if let Some(file)=path { std::fs::write(file.path(), content).map_err(err)?; Ok(true) } else { Ok(false) }
 }
+const MAX_ASSET: usize = 20 * 1024 * 1024;
+#[derive(Serialize, Debug)]
+struct Asset { id: i64, role: String, name: String, version: i64, sha256: String, size: i64, active: bool }
+fn check_module(c: &Connection, module_id: &str) -> R<()> {
+    if module_id.is_empty() || module_id.len()>128 { return Err("Identificador de módulo no válido.".into()); }
+    let raw = load(c)?.ok_or("Guarda primero el módulo.")?;
+    let v: serde_json::Value = serde_json::from_str(&raw).map_err(err)?;
+    if v["modules"].as_array().is_some_and(|a| a.iter().any(|m| m["id"].as_str()==Some(module_id))) { Ok(()) }
+    else { Err("Módulo no encontrado en la biblioteca guardada.".into()) }
+}
+fn asset_slot(role: &str,name: &str) -> R<String> {
+    if name.is_empty() || name.len()>240 || name.contains('/') || name.contains('\\') || name.chars().any(|c|c.is_control()) {
+        return Err("Nombre de archivo no válido.".into());
+    }
+    let ext=Path::new(name).extension().and_then(|x|x.to_str()).unwrap_or("").to_ascii_lowercase();
+    let image=matches!(ext.as_str(),"png"|"jpg"|"jpeg"|"webp");
+    let doc=matches!(ext.as_str(),"pdf"|"docx"|"odt"|"pptx"|"txt"|"md"|"json"|"png"|"jpg"|"jpeg"|"webp");
+    match role {
+        "cover"|"header"|"footer"|"teacher" => if image {Ok(role.into())} else {Err("Selecciona PNG, JPG o WEBP.".into())},
+        "wide"|"guide" => if doc {Ok(role.into())} else {Err("Formato de archivo no admitido.".into())},
+        "curriculum"|"program"|"template"|"other" => if doc {Ok(format!("{}:{}",role,name.to_lowercase()))} else {Err("Formato de archivo no admitido.".into())},
+        _=>Err("Tipo de activo no admitido.".into())
+    }
+}
+fn assets(c: &Connection, module_id: &str)->R<Vec<Asset>> {
+    let mut stmt=c.prepare("SELECT id,role,name,version,sha256,size,active FROM assets WHERE module_id=?1 ORDER BY role,slot,version DESC").map_err(err)?;
+    let rows=stmt.query_map([module_id],|r|Ok(Asset{id:r.get(0)?,role:r.get(1)?,name:r.get(2)?,version:r.get(3)?,sha256:r.get(4)?,size:r.get(5)?,active:r.get::<_,i64>(6)?==1})).map_err(err)?;
+    rows.collect::<Result<Vec<_>,_>>().map_err(err)
+}
+fn add_original(c:&mut Connection,module_id:&str,role:&str,name:&str,data:&[u8])->R<bool>{
+    let slot=asset_slot(role,name)?;
+    if data.is_empty() || data.len()>MAX_ASSET {return Err("Archivo vacío o superior a 20 MiB.".into());}
+    let hash=format!("{:x}",Sha256::digest(data));
+    let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;
+    let old: Option<String>=tx.query_row("SELECT sha256 FROM assets WHERE module_id=?1 AND slot=?2 AND active=1",params![module_id,slot],|r|r.get(0)).optional().map_err(err)?;
+    if old.as_deref()==Some(hash.as_str()){return Ok(false);}
+    let ver:i64=tx.query_row("SELECT COALESCE(MAX(version),0)+1 FROM assets WHERE module_id=?1 AND slot=?2",params![module_id,slot],|r|r.get(0)).map_err(err)?;
+    tx.execute("UPDATE assets SET active=0 WHERE module_id=?1 AND slot=?2",params![module_id,slot]).map_err(err)?;
+    tx.execute("INSERT INTO assets(module_id,role,slot,name,version,sha256,size,active,data) VALUES(?1,?2,?3,?4,?5,?6,?7,1,?8)",params![module_id,role,slot,name,ver,hash,data.len() as i64,data]).map_err(err)?;
+    tx.commit().map_err(err)?;
+    Ok(true)
+}
+fn change_active(c:&mut Connection,module_id:&str,asset_id:i64,active:bool)->R<()> {
+    let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;
+    let slot:String=tx.query_row("SELECT slot FROM assets WHERE module_id=?1 AND id=?2",params![module_id,asset_id],|r|r.get(0)).map_err(err)?;
+    if active {tx.execute("UPDATE assets SET active=0 WHERE module_id=?1 AND slot=?2",params![module_id,slot]).map_err(err)?;}
+    tx.execute("UPDATE assets SET active=?3 WHERE module_id=?1 AND id=?2",params![module_id,asset_id,if active {1} else {0}]).map_err(err)?;
+    tx.commit().map_err(err)
+}
+#[tauri::command]
+fn list_assets(app:tauri::AppHandle,module_id:String)->R<Vec<Asset>> {
+    let c=connect(&app)?;check_module(&c,&module_id)?;assets(&c,&module_id)
+}
+#[tauri::command]
+async fn import_asset(app:tauri::AppHandle,module_id:String,role:String)->R<Option<bool>>{
+    let Some(file)=rfd::AsyncFileDialog::new().add_filter("Originales y documentos",&["png","jpg","jpeg","webp","pdf","docx","odt","pptx","txt","md","json"]).pick_file().await else{return Ok(None)};
+    let name=file.path().file_name().and_then(|x|x.to_str()).ok_or("Nombre no válido.")?.to_owned();
+    asset_slot(&role,&name)?;
+    let mut data=Vec::new();
+    std::fs::File::open(file.path()).map_err(err)?.take((MAX_ASSET+1) as u64).read_to_end(&mut data).map_err(err)?;
+    let mut c=connect(&app)?;check_module(&c,&module_id)?;
+    add_original(&mut c,&module_id,&role,&name,&data).map(Some)
+}
+#[tauri::command]
+fn set_asset_active(app:tauri::AppHandle,module_id:String,asset_id:i64,active:bool)->R<()>{
+    let mut c=connect(&app)?;check_module(&c,&module_id)?;change_active(&mut c,&module_id,asset_id,active)
+}
+fn original(c:&Connection,module_id:&str,id:i64)->R<(String,Vec<u8>)>{
+    let (name,data,hash):(String,Vec<u8>,String)=c.query_row("SELECT name,data,sha256 FROM assets WHERE module_id=?1 AND id=?2",params![module_id,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(err)?;
+    if format!("{:x}",Sha256::digest(&data))!=hash {return Err("La huella del archivo no coincide.".into());}
+    Ok((name,data))
+}
+#[tauri::command]
+async fn export_asset(app:tauri::AppHandle,module_id:String,asset_id:i64)->R<bool>{
+    let (name,data)={let c=connect(&app)?;check_module(&c,&module_id)?;original(&c,&module_id,asset_id)?};
+    let Some(file)=rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await else{return Ok(false)};
+    let path=file.path();
+    if path.exists(){return Err("Elige un nombre nuevo: no se sobrescriben archivos.".into());}
+    let mut tmp=tempfile::NamedTempFile::new_in(path.parent().ok_or("Carpeta no válida.")?).map_err(err)?;
+    std::io::Write::write_all(&mut tmp,&data).map_err(err)?;
+    tmp.as_file().sync_all().map_err(err)?;
+    tmp.persist_noclobber(path).map_err(err)?;
+    Ok(true)
+}
+fn backup_to(c:&Connection,path:&Path)->R<()>{
+    if path.exists(){return Err("Elige un nombre de copia nuevo.".into());}
+    let tmp=tempfile::NamedTempFile::new_in(path.parent().ok_or("Carpeta no válida.")?).map_err(err)?.into_temp_path();
+    let dest=tmp.to_str().ok_or("Ruta no válida.")?;
+    c.execute("VACUUM INTO ?1",[dest]).map_err(err)?;
+    {let check=Connection::open(dest).map_err(err)?;let result:String=check.query_row("PRAGMA integrity_check",[],|r|r.get(0)).map_err(err)?;if result!="ok"{return Err("Copia no íntegra.".into());}}
+    tmp.persist_noclobber(path).map_err(err)?;
+    Ok(())
+}
+#[tauri::command]
+async fn backup_database(app:tauri::AppHandle)->R<bool>{
+    let Some(file)=rfd::AsyncFileDialog::new().set_file_name("FP360_copia_completa.sqlite3").add_filter("SQLite",&["sqlite3"]).save_file().await else{return Ok(false)};
+    backup_to(&connect(&app)?,file.path())?;Ok(true)
+}
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![load_library,save_library,copy_text,open_provider,export_text])
+        .invoke_handler(tauri::generate_handler![load_library,save_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database])
         .run(tauri::generate_context!())
         .expect("Error al iniciar Motor Editorial FP360");
 }
@@ -80,6 +190,30 @@ mod tests {
         assert_eq!(load(&c).unwrap().as_deref(),Some(x));
         assert!(store(&c,"{}").is_err());
         assert_eq!(load(&c).unwrap().as_deref(),Some(x));
+    }
+    #[test] fn original_versions_and_isolation(){
+        let mut c=database(Path::new(":memory:")).unwrap();
+        assert!(add_original(&mut c,"a","cover","cover.png",b"one").unwrap());
+        assert!(!add_original(&mut c,"a","cover","cover.png",b"one").unwrap());
+        assert!(add_original(&mut c,"a","cover","new.png",b"two").unwrap());
+        assert!(add_original(&mut c,"b","cover","cover.png",b"three").unwrap());
+        let a=assets(&c,"a").unwrap();assert_eq!(a.len(),2);assert!(a[0].active);assert!(!a[1].active);
+        assert!(original(&c,"b",a[1].id).is_err());
+        assert_eq!(original(&c,"a",a[1].id).unwrap().1,b"one");
+        change_active(&mut c,"a",a[1].id,true).unwrap();
+        let a=assets(&c,"a").unwrap();assert!(!a[0].active);assert!(a[1].active);
+        assert_eq!(assets(&c,"b").unwrap().len(),1);
+        assert!(add_original(&mut c,"a","cover","x.exe",b"bad").is_err());
+    }
+    #[test] fn backup_includes_binary_and_config(){
+        let mut c=database(Path::new(":memory:")).unwrap();
+        store(&c,r#"{"version":1,"modules":[{"id":"a","units":[{}]}]}"#).unwrap();
+        check_module(&c,"a").unwrap();assert!(check_module(&c,"b").is_err());
+        add_original(&mut c,"a","cover","cover.png",b"original").unwrap();
+        let dir=tempfile::tempdir().unwrap();let path=dir.path().join("backup.sqlite3");
+        backup_to(&c,&path).unwrap();assert!(backup_to(&c,&path).is_err());
+        let copy=database(&path).unwrap();assert_eq!(load(&copy).unwrap(),load(&c).unwrap());
+        let a=assets(&copy,"a").unwrap();assert_eq!(original(&copy,"a",a[0].id).unwrap().1,b"original");
     }
     #[test] fn only_allowed_provider_urls() {
         assert_eq!(provider_url("Gemini").unwrap(),"https://gemini.google.com/");

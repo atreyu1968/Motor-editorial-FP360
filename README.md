@@ -1,4 +1,4 @@
-# Motor Editorial FP360 · 0.1.0 alfa
+# Motor Editorial FP360 · 0.2.0 alfa
 
 Compositor de prompts para Formación Profesional, cualquier familia, módulo y unidad. Parte del HTML universal desarrollado para el curso de IA docente.
 
@@ -23,12 +23,12 @@ El workflow Windows alfa realiza estos pasos y, si termina correctamente, ofrece
 
 ## Uso
 
-Selecciona módulo, unidad y plataforma. Introduce los textos oficiales o aporta las fuentes directamente a la IA. Pregunta si existen activos gráficos y guía, reutiliza los aprobados y pide autorización antes de completarlos. Copia los prompts y pégalos en el navegador. Comparte únicamente la ventana del chat; el modo discreto no oculta lo que se pega. Guarda copias JSON. Importar una biblioteca sustituye la actual previa confirmación. La SQLite no contiene todavía archivos binarios: conserva sus referencias y adjúntalos manualmente.
+Selecciona módulo, unidad y plataforma. Introduce los textos oficiales o aporta las fuentes directamente a la IA. Pregunta si existen activos gráficos y guía, reutiliza los aprobados y pide autorización antes de completarlos. Copia los prompts y pégalos en el navegador. Comparte únicamente la ventana del chat; el modo discreto no oculta lo que se pega. Guarda copias JSON. Importar una biblioteca sustituye la actual previa confirmación. La biblioteca de originales de SQLite guarda archivos binarios de hasta 20 MiB por archivo, huellas SHA-256, versiones y estado activo/histórico por módulo. Importa originales desde la sección Identidad gráfica y exporta la versión que quieras adjuntar manualmente. Un JSON solo conserva configuración e inventario; la copia SQLite completa incluye originales y configuración. Elige un nombre nuevo para exportaciones y copias. Restauración manual: cierra la aplicación, conserva una copia del archivo actual y sustituye fp360.sqlite3 en la carpeta de datos de la aplicación por una copia íntegra. La interfaz de restauración y el ZIP por módulo siguen pendientes. Eliminar un módulo no borra físicamente sus archivos: quedan recuperables con su configuración/ID anterior. No se verifica todavía el contenido interno de PDF o imágenes ni su resolución; se comprueba extensión, tamaño e integridad de bytes.
 
 ## Hoja de ruta
 
 1. Validación de instalación, interfaz, portapapeles, guardado y exportación en Windows.
-2. Biblioteca de activos originales, guía visual, versiones y copia ZIP por módulo.
+2. Biblioteca de activos originales y versiones (implementación alfa); restauración guiada y copia ZIP por módulo pendientes.
 3. Esquema común de intercambio de contenidos y validación de referencias RA/CE.
 4. Motor editorial local DOCX/PDF con portadas a página completa, cabeceras/pies gráficos, relleno de celdas y recuadros, tablas multipágina y revisión renderizada.
 5. Presentaciones, infografías, HTML y SCORM; copias antes de salida controlada.

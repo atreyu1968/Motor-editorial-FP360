@@ -21,7 +21,7 @@ jobs:
       - run: npm run tauri -- build --bundles nsis,msi
       - uses: actions/upload-artifact@v4
         with:
-          name: Motor-Editorial-FP360-Windows-0.1.0
+          name: Motor-Editorial-FP360-Windows-0.2.0
           if-no-files-found: error
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
