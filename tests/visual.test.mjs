@@ -39,3 +39,18 @@ test('Desde cero: currículo confirmado, primer elemento real y plan sin JSON ma
  m.units.push({...u,unit:'U2'});assert.deepEqual(V.planFromCurricula(m,[{code:'A01',group:'G'}],rules,60).outcomes[0].criteria[0].slots.map(s=>s.weight),[30,20,30,20]);
  m.sources='Nueva fuente';assert.throws(()=>V.confirmedCurriculum(m,u),/cambiado/);
 });
+
+test('Generación guiada: currículo exacto, cantidades, política y ausencia de expediente',async()=>{
+ const V=await import('../editorial/visual.mjs'),{m,u,portfolio,bank}=pilot();
+ u.curriculum={module:m.module,source:m.sources,outcomes:portfolio.outcomes};Object.assign(u,V.curriculumText(u.curriculum));u.selected=['portfolio','test','manual','html'];
+ m.gradeBook.records=[{secret:'DATO_RESERVADO'}];
+ const spec=V.generationSpec(m,u,'portfolio',{count:portfolio.activities.length,minimum:portfolio.minimumPerCE});
+ assert.ok(!spec.prompt.includes('DATO_RESERVADO'));assert.ok(!spec.prompt.includes('FICTICIO_'));
+ assert.equal(V.verifyGeneration(spec,portfolio).title,portfolio.title);
+ const bad=structuredClone(portfolio);bad.outcomes[0].criteria[0].text='Texto cambiado';assert.throws(()=>V.verifyGeneration(spec,bad),/CE literales/);
+ assert.throws(()=>V.generationSpec(m,u,'portfolio',{count:1,minimum:2}),/mínimo/);
+ const ex=V.generationSpec(m,u,'exam',{count:bank.questions.length,quota:2,...bank.policy});
+ assert.equal(V.verifyGeneration(ex,bank).title,bank.title);
+ assert.throws(()=>V.verifyGeneration(ex,{...bank,policy:{...bank.policy,penalty:0}}),/política/);
+ const stamp=V.generationContext(m,u);u.scenario='Modificado';assert.notEqual(stamp,V.generationContext(m,u));
+});

@@ -101,6 +101,21 @@ try{
  await page.locator('#pfSave').click();assert.match(await page.locator('#pfStatus').innerText(),/Versión incorporada/);
  checks.push('Ficha curricular confirmada y creación del primer portafolio desde formulario');
 
+ await open('unit');await page.locator('#contents').fill('Contenidos de auditoría');await page.locator('#scenario').fill('Supuesto ficticio común');
+ await open('identity');await page.locator('#identity').selectOption('create');
+ await open('materials');await page.locator('#res-portfolio').check();
+ await open('api');await page.locator('#guidedGeneration summary').click();await page.locator('#genTask').selectOption('portfolio');await page.locator('#genCount').fill('1');await page.locator('#genMinimum').fill('1');await page.locator('#genPrepare').click();
+ assert.match(await page.locator('#genStatus').innerText(),/Petición preparada/);
+ const guided=await page.evaluate(()=>U().portfolioDocs.at(-1).doc);
+ const incorrect=structuredClone(guided);incorrect.outcomes[0].criteria[0].text='Texto modificado';
+ await page.locator('#genManual').fill(JSON.stringify(incorrect));await page.locator('#genTransfer').click();
+ assert.match(await page.locator('#genStatus').innerText(),/CE literales/);
+ await page.locator('#genManual').fill(JSON.stringify(guided));await page.locator('#genTransfer').click();
+ assert.equal(await page.locator('[data-workspace="portfolio"]').isVisible(),true);assert.equal(JSON.parse(await page.locator('#pfInput').inputValue()).activities[0].answer,4);
+ await page.locator('#pfInput').fill('');
+ checks.push('Generador guiado manual: contexto confirmado, rechazo de CE alterado y traslado válido');
+
+
 
  const r=await page.evaluate(async({m,u,portfolio,bank,plan})=>{
   const A=(ok,msg)=>{if(!ok)throw Error(msg)};
