@@ -296,9 +296,10 @@ async fn export_gradebook(name:String,content:String)->R<bool>{
     std::io::Write::write_all(&mut tmp,content.as_bytes()).map_err(err)?;
     tmp.as_file().sync_all().map_err(err)?;tmp.persist_noclobber(path).map_err(err)?;Ok(true)
 }
+mod api;
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![load_library,save_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook])
+        .invoke_handler(tauri::generate_handler![load_library,save_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook,api::api_generate])
         .run(tauri::generate_context!())
         .expect("Error al iniciar Motor Editorial FP360");
 }
