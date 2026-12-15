@@ -28,3 +28,13 @@ test('Impide exportar sin identidad y limita cabeceras excesivas',async()=>{
  const d={...fixture,sections:[{title:'Texto '.repeat(100),criteria:[],blocks:[{kind:'paragraph',text:'Hola'}]}]};
  await assert.rejects(()=>generatePptx(d,{}, {},{draft:true}),/Título de sección/);
 });
+
+test('Presentación con originales gráficos: recorte cover compatible con PptxGenJS 4',async()=>{
+ const img={data:'data:image/jpeg;base64,/9j/2Q==',width:960,height:100};
+ const result=await generatePptx(fixture,{}, {roles:{wide:{...img,height:540},header:img,footer:img}},{draft:false});
+ const z=await JSZip.loadAsync(result.bytes);
+ const s=await z.file('ppt/slides/slide2.xml').async('string');
+ assert.match(s,/<p:pic>/);
+ assert.ok(Object.keys(z.files).some(p=>p.startsWith('ppt/media/')&&p.endsWith('.jpeg')||p.startsWith('ppt/media/')&&p.endsWith('.jpg')));
+ assert.ok(!s.includes('BORRADOR'));
+});

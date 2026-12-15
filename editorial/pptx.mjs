@@ -45,7 +45,7 @@ export async function generatePptx(doc,config={},images={},options={}){
  function graphic(s,img,x,y,w,h,alt,cover=false){
   bounds(x,y,w,h);
   if(!img||!img.data||!Number.isFinite(img.width)||!Number.isFinite(img.height)||img.width<=0||img.height<=0)throw Error('Imagen preparada no válida');
-  if(cover)s.addImage({data:img.data,...pptx.imageSizingCrop(img.data,x,y,w,h),altText:alt});
+  if(cover)s.addImage({data:img.data,x,y,w,h:w*img.height/img.width,sizing:{type:'cover',w,h},altText:alt});
   else{
    const scale=Math.min(w/img.width,h/img.height),iw=img.width*scale,ih=img.height*scale;
    s.addImage({data:img.data,x:x+(w-iw)/2,y:y+(h-ih)/2,w:iw,h:ih,altText:alt});
