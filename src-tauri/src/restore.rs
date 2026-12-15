@@ -81,7 +81,7 @@ fn snapshot(c:&Connection,dir:&Path,prefix:&str,required:bool)->R<(tempfile::Tem
  std::fs::create_dir_all(dir).map_err(err)?;
  let path=tempfile::Builder::new().prefix(prefix).suffix(".sqlite3").tempfile_in(dir).map_err(err)?.into_temp_path();
  let p={let mut d=database(&path)?;let tx=d.transaction().map_err(err)?;let p=transfer(c,Some(&tx),required)?;tx.commit().map_err(err)?;verify_schema(&d)?;p};
- std::fs::File::open(&path).map_err(err)?.sync_all().map_err(err)?;
+ std::fs::OpenOptions::new().read(true).write(true).open(&path).map_err(err)?.sync_all().map_err(err)?;
  Ok((path,p))
 }
 fn stage(path:&Path,dir:&Path)->R<Stage>{
