@@ -1,0 +1,225 @@
+import JSZip from 'jszip';
+
+export const SCHEMA='fp360.practice.v1';
+export function validatePractice(d){
+ const fail=(p,m)=>{throw Error(p+': '+m)};
+ const obj=(v,p,keys)=>{if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length!==keys.length||keys.some(k=>!Object.hasOwn(v,k)))fail(p,'campos no válidos')};
+ const str=(v,p,max,empty=false)=>{if(typeof v!=='string'||(!empty&&!v.trim())||v.length>max||/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(v))fail(p,'texto no válido')};
+ obj(d,'práctica',['schema','module','unit','title','intro','criteria','questions']);
+ if(d.schema!==SCHEMA)fail('schema','versión no admitida');
+ for(const k of ['module','unit','title'])str(d[k],k,250);
+ str(d.intro,'intro',6000);
+ if(!Array.isArray(d.criteria)||d.criteria.length>120)fail('criteria','máximo 120 criterios');
+ const ids=new Set();
+ for(const c of d.criteria){obj(c,'CE',['id','text']);str(c.id,'CE.id',50);str(c.text,'CE.text',3000);if(ids.has(c.id))fail('CE','duplicado');ids.add(c.id)}
+ if(!Array.isArray(d.questions)||d.questions.length<1||d.questions.length>30)fail('questions','de 1 a 30 actividades');
+ const qids=new Set();
+ for(const q of d.questions){
+  const k=q?.kind;
+  const fields=['id','kind','prompt','criteria','hint','feedback'];
+  if(k==='choice')fields.push('options','correct');else if(k==='number')fields.push('answer','tolerance','unit');else fail('question','tipo no admitido');
+  obj(q,'question',fields);str(q.id,'id',50);if(!/^[A-Za-z0-9_-]+$/.test(q.id)||qids.has(q.id))fail('id','identificador inválido o repetido');qids.add(q.id);
+  str(q.prompt,'prompt',5000);str(q.hint,'hint',1500,true);str(q.feedback,'feedback',2000);
+  if(!Array.isArray(q.criteria)||q.criteria.length>120||new Set(q.criteria).size!==q.criteria.length||q.criteria.some(id=>!ids.has(id)))fail('criteria','referencia desconocida o duplicada');
+  if(k==='choice'){
+   if(!Array.isArray(q.options)||q.options.length<2||q.options.length>6)fail('options','de 2 a 6 opciones');
+   q.options.forEach(x=>str(x,'option',1000));if(new Set(q.options.map(x=>x.trim().toLowerCase())).size!==q.options.length)fail('options','opciones duplicadas');
+   if(!Number.isInteger(q.correct)||q.correct<0||q.correct>=q.options.length)fail('correct','índice incorrecto');
+  }else{
+   if(typeof q.answer!=='number'||!Number.isFinite(q.answer)||Math.abs(q.answer)>1e12||typeof q.tolerance!=='number'||!Number.isFinite(q.tolerance)||q.tolerance<0||q.tolerance>1e12)fail('answer/tolerance','valores numéricos no válidos');
+   str(q.unit,'unidad de medida',80,true);
+  }
+ }
+ if(new TextEncoder().encode(JSON.stringify(d)).length>256*1024)fail('práctica','máximo 256 KiB');
+ return d;
+}
+export function parsePractice(s){
+ if(typeof s!=='string'||s.length>512*1024||new TextEncoder().encode(s).length>512*1024)throw Error('Entrada demasiado grande');
+ const t=s.trim(),f=t.match(/^\x60\x60\x60(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n\x60\x60\x60$/i);
+ return validatePractice(JSON.parse(f?f[1]:t));
+}
+// This factory is serialized into the self-contained learner resource.
+export function rules(){
+ function number(s){
+  if(typeof s!=='string'||s.length>40||!/^[-+]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(s.trim()))return null;
+  const v=Number(s.trim().replace(',','.'));return Number.isFinite(v)&&Math.abs(v)<=1e12?v:null;
+ }
+ function valid(q,v){return v===null||(q.kind==='choice'?Number.isInteger(v)&&v>=0&&v<q.options.length:typeof v==='string'&&number(v)!==null)}
+ function score(questions,answers){
+  let correct=0,answered=0;const items=[];
+  for(let i=0;i<questions.length;i++){
+   const q=questions[i],v=answers[i],done=v!==null&&valid(q,v),ok=done&&(q.kind==='choice'?v===q.correct:Math.abs(number(v)-q.answer)<=q.tolerance+Number.EPSILON*Math.max(1,Math.abs(q.answer))*4);
+   if(done)answered++;if(ok)correct++;items.push({done,ok});
+  }
+  return {correct,answered,total:questions.length,percent:Math.round(10000*correct/questions.length)/100,items};
+ }
+ function validateState(s,questions,pid){
+  if(!s||s.v!==1||s.p!==pid||Object.keys(s).length!==4||!Array.isArray(s.a)||s.a.length!==questions.length||s.a.some((v,i)=>!valid(questions[i],v))||typeof s.done!=='boolean'||(s.done&&s.a.some(v=>v===null)))throw Error('Estado incompatible o dañado');
+  return {v:1,p:pid,a:[...s.a],done:s.done};
+ }
+ return {number,valid,score,validateState};
+}
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+const jsonScript=x=>JSON.stringify(x).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
+function graphic(img,alt){
+ if(!img)return '';
+ if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(img.data))throw Error('Imagen preparada no válida');
+ return '<img class="band" src="'+img.data+'" alt="'+esc(alt)+'">';
+}
+function learnerRuntime(doc,pid,scorm,R){
+ 'use strict';
+ const $=id=>document.getElementById(id);
+ const fresh=()=>({v:1,p:pid,a:doc.questions.map(()=>null),done:false});
+ let state=fresh(),api=null,learner='',verified='',closed=false,blocked=false,initialized=false,dirty=false;
+ const localKey='fp360.practice.'+pid;
+ const canonical=()=>JSON.stringify({schema:'fp360.practice.backup.v1',package:pid,mode:scorm?'scorm12':'html',learner,state});
+ function message(s,bad=false){$('status').textContent=s;$('status').classList.toggle('bad',bad)}
+ function findApi(){
+  function scan(w){for(let i=0;w&&i<20;i++){try{if(w.API)return w.API;if(w.parent===w)break;w=w.parent}catch(e){break}}return null}
+  return scan(window)||(()=>{try{return scan(window.opener)}catch(e){return null}})();
+ }
+ const yes=v=>String(v)==='true';
+ function call(name,...args){if(!api||typeof api[name]!=='function')throw Error('API SCORM incompleta: '+name);return api[name](...args)}
+ function get(name){
+  const v=String(call('LMSGetValue',name)??'');
+  if(typeof api.LMSGetLastError==='function'&&String(api.LMSGetLastError())!=='0')throw Error('No se pudo leer '+name);
+  return v;
+ }
+ function set(name,v){if(!yes(call('LMSSetValue',name,String(v))))throw Error('LMS rechazó '+name)}
+ function persist(){
+  if(blocked||closed)return false;
+  try{
+   if(scorm){
+    if(!initialized)throw Error('No hay sesión LMS inicializada');
+    const data=JSON.stringify(state);if(data.length>4096)throw Error('Estado excede 4096 caracteres');
+    set('cmi.suspend_data',data);set('cmi.core.exit','suspend');
+    if(!state.done)set('cmi.core.lesson_status','incomplete');
+    if(!yes(call('LMSCommit','')))throw Error('LMSCommit rechazado');
+   }else localStorage.setItem(localKey,JSON.stringify(state));
+   dirty=false;return true;
+  }catch(e){dirty=true;message('Guardado no confirmado: '+e.message+'. Conserva una copia JSON.',true);return false}
+ }
+ function init(){
+  try{
+   if(scorm){
+    api=findApi();if(!api||!yes(call('LMSInitialize','')))throw Error('No se ha podido iniciar SCORM en el LMS');
+    initialized=true;learner=get('cmi.core.student_id');if(!learner)throw Error('El LMS no proporciona identificador del intento/estudiante');
+    const status=get('cmi.core.lesson_status'),raw=get('cmi.suspend_data');
+    if(raw)state=R.validateState(JSON.parse(raw),doc.questions,pid);
+    if(['completed','passed','failed'].includes(status)){
+     if(!raw||!state.done)throw Error('Estado completado sin una evidencia coherente; consulta al docente');
+     state.done=true;
+    }else if(state.done)throw Error('Estado de finalización inconsistente; consulta al docente');
+   }else{
+    try{const raw=localStorage.getItem(localKey);if(raw)state=R.validateState(JSON.parse(raw),doc.questions,pid)}
+    catch(e){blocked=true;message('No se pudo recuperar el progreso local: '+e.message+'. Importa una copia válida para recuperar la práctica.',true)}
+   }
+  }catch(e){blocked=true;message('Actividad bloqueada: '+e.message+'. No se sobrescribirá el estado existente.',true)}
+ }
+ function el(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}
+ function refresh(){
+  const score=R.score(doc.questions,state.a);$('progress').textContent=score.answered+' de '+score.total+' respondidas';
+  $('score').textContent='Aciertos actuales: '+score.correct+' / '+score.total+' ('+score.percent+' %). Resultado formativo.';
+  $('close').disabled=blocked||closed||verified!==canonical();
+  $('download').disabled=closed||(blocked&&scorm);$('verify').disabled=closed||(blocked&&scorm);
+  $('restore').disabled=closed||state.done||scorm;
+  $('complete').disabled=blocked||closed||state.done||score.answered!==score.total||verified!==canonical();
+  $('verifyStatus').textContent=verified===canonical()?'Copia actual verificada.':'Copia pendiente o desactualizada.';
+  $('questions').querySelectorAll('input,button').forEach(e=>e.disabled=blocked||closed||state.done);
+ }
+ function change(i,v){
+  if(blocked||closed||state.done)return;
+  state.a[i]=R.valid(doc.questions[i],v)?v:null;verified='';dirty=true;
+  const saved=persist();if(saved)message('Progreso guardado. Descarga una nueva copia antes de salir.');
+  refresh();
+ }
+ function render(){
+  const root=$('questions');root.replaceChildren();
+  doc.questions.forEach((q,i)=>{
+   const card=el('section');card.className='card';card.append(el('h2','Actividad '+(i+1)),el('p',q.prompt));
+   if(q.criteria.length)card.append(el('p','CE declarados: '+q.criteria.join(', ')));
+   if(q.kind==='choice'){
+    const fs=el('fieldset');fs.append(el('legend','Selecciona una respuesta'));
+    q.options.forEach((o,j)=>{const label=el('label'),input=el('input');input.type='radio';input.name='q'+i;input.checked=state.a[i]===j;input.addEventListener('change',()=>change(i,j));label.append(input,document.createTextNode(' '+o));fs.append(label)});
+    card.append(fs);
+   }else{
+    const label=el('label','Respuesta numérica'+(q.unit?' ('+q.unit+')':'')+'. Sin separadores de miles. '),input=el('input');input.type='text';input.inputMode='decimal';input.maxLength=40;input.value=state.a[i]??'';
+    input.addEventListener('input',()=>{const v=input.value;change(i,R.number(v)!==null?v:null);input.setAttribute('aria-invalid',String(v!==''&&R.number(v)===null))});label.append(input);card.append(label);
+   }
+   const hint=el('details');hint.append(el('summary','Pista'),el('p',q.hint||'Revisa los conceptos de la unidad.'));card.append(hint);
+   const button=el('button','Comprobar respuesta'),feedback=el('p');feedback.setAttribute('role','status');
+   button.onclick=()=>{const s=R.score(doc.questions,state.a).items[i];feedback.textContent=!s.done?'Introduce una respuesta válida.':(s.ok?'Correcto. ':'Revisa la respuesta. ')+q.feedback};
+   card.append(button,feedback);root.append(card);
+  });refresh();
+ }
+ function download(){
+  const data=canonical(),url=URL.createObjectURL(new Blob([data],{type:'application/json'})),a=el('a');
+  a.href=url;a.download='FP360_copia_practica.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
+  message('Selecciona el archivo JSON descargado para verificar la copia actual.');
+ }
+ function decodeBackup(raw){
+  const b=JSON.parse(raw);
+  if(!b||b.schema!=='fp360.practice.backup.v1'||b.package!==pid||b.mode!==(scorm?'scorm12':'html')||b.learner!==learner||Object.keys(b).length!==5)throw Error('Copia de otro recurso, modo o estudiante');
+  return R.validateState(b.state,doc.questions,pid);
+ }
+ $('download').onclick=download;
+ $('verify').onclick=()=>$('verifyFile').click();
+ $('verifyFile').onchange=async()=>{
+  const f=$('verifyFile').files[0];$('verifyFile').value='';if(!f)return;
+  try{if(f.size>100000)throw Error('Copia demasiado grande');const raw=await f.text(),s=decodeBackup(raw);if(JSON.stringify(s)!==JSON.stringify(state))throw Error('Copia no coincide con el progreso actual');verified=canonical();message('Copia descargada y verificada.')}
+  catch(e){verified='';message('Verificación fallida: '+e.message,true)}refresh();
+ };
+ $('restore').onclick=()=>$('restoreFile').click();
+ $('restoreFile').onchange=async()=>{
+  const f=$('restoreFile').files[0];$('restoreFile').value='';if(!f||scorm||state.done||closed)return;
+  try{if(f.size>100000)throw Error('Copia demasiado grande');const s=decodeBackup(await f.text());if(state.done||closed)throw Error('Actividad ya finalizada');if(!confirm('¿Sustituir el progreso local por esta copia?'))return;
+   state=s;blocked=false;verified='';dirty=true;const ok=persist();render();if(ok)message('Progreso recuperado. Verifica una nueva copia antes de salir.');
+  }catch(e){message('No se restauró la copia: '+e.message,true)}
+ };
+ $('complete').onclick=()=>{
+  if(blocked||closed||state.done||verified!==canonical())return;
+  const s=R.score(doc.questions,state.a);if(s.answered!==s.total)return;
+  if(!confirm('¿Finalizar la práctica formativa? No podrás modificar las respuestas. Deberás descargar y verificar otra copia del estado final.'))return;
+  const previous=state;state={...state,done:true};verified='';
+  try{
+   if(scorm){
+    set('cmi.core.score.min','0');set('cmi.core.score.max','100');set('cmi.core.score.raw',s.percent);
+    set('cmi.suspend_data',JSON.stringify(state));set('cmi.core.lesson_status','completed');set('cmi.core.exit','suspend');
+    if(!yes(call('LMSCommit','')))throw Error('Finalización LMS no confirmada');
+   }else localStorage.setItem(localKey,JSON.stringify(state));
+   dirty=false;message('Práctica finalizada. Descarga y verifica la copia final antes de salir.');
+  }catch(e){
+   if(scorm){blocked=true;message('Finalización no confirmada. No modifiques el intento; conserva evidencias y avisa al docente: '+e.message,true)}
+   else{state=previous;dirty=true;message('No se ha podido guardar la finalización: '+e.message,true)}
+  }render();
+ };
+ $('close').onclick=()=>{
+  if(blocked||closed||verified!==canonical())return;
+  if(!persist()&&scorm){refresh();return}
+  if(scorm){try{if(!yes(call('LMSFinish','')))throw Error('LMSFinish rechazado');initialized=false}catch(e){message('Cierre no confirmado: '+e.message,true);return}}
+  closed=true;message('Actividad cerrada. Puedes cerrar esta pestaña o utilizar el botón de salida de Moodle.');refresh();
+ };
+ window.addEventListener('beforeunload',e=>{if(!closed&&(verified!==canonical()||dirty)){e.preventDefault();e.returnValue=''}});
+ window.addEventListener('pagehide',()=>{if(!closed&&!blocked){persist();if(scorm&&initialized){try{call('LMSFinish','');initialized=false}catch(e){}}}});
+ init();render();
+ if(!blocked&&!state.done){const ok=persist();if(ok)message('Progreso preparado. Las respuestas se guardarán conforme trabajes.')}
+ if(!blocked&&state.done)message('Práctica finalizada. Solo lectura; descarga y verifica la copia para salir.');
+}
+export function buildHtml(doc,packageId,images={},options={}){
+ validatePractice(doc);
+ if(!/^[A-Za-z0-9_-]{1,100}$/.test(packageId))throw Error('Identificador de paquete no válido');
+ const a=images.roles||{},draft=!!options.draft,scorm=!!options.scorm;
+ if(!draft&&(!a.header||!a.footer))throw Error('Se requieren cabecera y pie activos.');
+ const css='*{box-sizing:border-box}body{margin:0;background:#edf2f5;color:#193548;font:16px/1.6 system-ui,Arial,sans-serif;overflow-wrap:anywhere}main{max-width:980px;margin:auto;padding:20px}header,footer{background:#103b62;color:white;padding:16px 24px}.band{display:block;width:100%;height:90px;object-fit:cover}h1,h2{line-height:1.25}h1{font-size:clamp(24px,4vw,36px)}h2{font-size:21px}.card{background:white;border:1px solid #cbd9df;border-radius:12px;padding:24px;margin:16px 0}.note{background:#e2f1f3;border-left:4px solid #008b98;padding:16px}.bad{background:#ffe5e5;color:#9b1c1c}button,input{font:inherit}button{background:#007f83;color:white;border:1px solid #007f83;border-radius:7px;padding:10px 15px;cursor:pointer;margin:4px}button:disabled{opacity:.55;cursor:not-allowed}input[type=text]{display:block;width:100%;max-width:400px;padding:10px;border:1px solid #819ba9;border-radius:5px}input[aria-invalid=true]{border:2px solid #b52d36}fieldset{border:1px solid #bdcbd3;padding:14px;min-width:0}fieldset label{display:block;padding:7px}button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #d6a43b;outline-offset:3px}p{white-space:pre-wrap}details{margin:12px 0}.bar{display:flex;flex-wrap:wrap;gap:6px}';
+ const script='('+learnerRuntime.toString()+')('+jsonScript(doc)+','+jsonScript(packageId)+','+scorm+',('+rules.toString()+')());';
+ return '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; connect-src \'none\'; base-uri \'none\'; object-src \'none\'"><title>'+esc(doc.title)+'</title><style>'+css+'</style></head><body>'+graphic(a.header,'Cabecera del módulo')+'<header><div>FP360 · '+(draft?'BORRADOR PARA REVISIÓN · ':'REVISIÓN DOCENTE PENDIENTE · ')+'PRÁCTICA FORMATIVA</div><h1>'+esc(doc.title)+'</h1><p>'+esc(doc.module+' | '+doc.unit)+'</p></header><main><section class="card"><h2>Instrucciones</h2><p>'+esc(doc.intro)+'</p><p>Práctica de entrenamiento con respuestas visibles en el código. No es un examen seguro. '+(scorm?'El progreso se conserva en el LMS. La copia JSON puede incluir el identificador de estudiante y solo sirve como evidencia; no permite alterar el intento LMS.':'El progreso se guarda en este navegador; no uses un dispositivo compartido sin gestionar tus copias.')+'</p><p id="progress"></p><p id="score"></p></section><div id="questions"></div><section class="card"><h2>Guardar y salir</h2><p>Descarga y verifica la copia seleccionando el archivo real. Cualquier cambio invalida la verificación. Si finalizas, deberás verificar una nueva copia del estado final. El navegador o Moodle pueden permitir cierres externos; guarda siempre tu evidencia.</p><div class="bar"><button id="download">1. Descargar copia JSON</button><button id="verify">2. Verificar archivo descargado</button><button id="complete">Finalizar práctica</button><button id="close">3. Cerrar actividad</button><button id="restore">Recuperar copia (solo HTML)</button></div><input hidden type="file" id="verifyFile" accept=".json,application/json"><input hidden type="file" id="restoreFile" accept=".json,application/json"><p id="verifyStatus" aria-live="polite"></p><p id="status" class="note" role="status" aria-live="polite"></p></section></main>'+graphic(a.footer,'Pie del módulo')+'<footer>Motor Editorial FP360 · Uso formativo</footer><script>'+script+'</script></body></html>';
+}
+export async function generatePractice(doc,packageId,images={},options={}){
+ const html=buildHtml(doc,packageId,images,options);
+ if(new TextEncoder().encode(html).length>30*1024*1024)throw Error('HTML demasiado grande');
+ if(!options.scorm)return {bytes:new TextEncoder().encode(html).buffer};
+ const zip=new JSZip(),id='FP360_'+packageId;
+ const manifest='<?xml version="1.0" encoding="UTF-8"?><manifest identifier="'+id+'" version="1.0" xmlns="http://www.imsproject.org/xsd/imscp_rootv1p1p2" xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_rootv1p2"><metadata><schema>ADL SCORM</schema><schemaversion>1.2</schemaversion></metadata><organizations default="ORG"><organization identifier="ORG"><title>'+esc(doc.title)+'</title><item identifier="ITEM" identifierref="RES"><title>'+esc(doc.title)+'</title></item></organization></organizations><resources><resource identifier="RES" type="webcontent" adlcp:scormtype="sco" href="index.html"><file href="index.html"/></resource></resources></manifest>';
+ zip.file('imsmanifest.xml',manifest);zip.file('index.html',html);
+ return {bytes:await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'})};
+}

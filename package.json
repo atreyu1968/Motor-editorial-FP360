@@ -1,15 +1,16 @@
 {
   "name": "motor-editorial-fp360",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "scripts": {
     "tauri": "tauri",
     "test": "node --test tests/*.test.mjs",
     "build:pdf": "esbuild editorial/pdf.mjs --bundle --platform=browser --format=iife --global-name=FP360PDF --outfile=frontend/pdf-engine.js --minify",
     "build:docx": "esbuild editorial/docx.mjs --bundle --platform=browser --format=iife --global-name=FP360DOCX --outfile=frontend/docx-engine.js --minify",
-    "build:editorial": "npm run build:pdf && npm run build:docx && npm run build:pptx && npm run build:infographic",
+    "build:editorial": "npm run build:pdf && npm run build:docx && npm run build:pptx && npm run build:infographic && npm run build:practice",
     "build:pptx": "esbuild editorial/pptx.mjs --bundle --platform=browser --format=iife --global-name=FP360PPTX --outfile=frontend/pptx-engine.js --minify",
-    "build:infographic": "esbuild editorial/infographic.mjs --bundle --platform=browser --format=iife --global-name=FP360INFO --outfile=frontend/infographic-engine.js --minify"
+    "build:infographic": "esbuild editorial/infographic.mjs --bundle --platform=browser --format=iife --global-name=FP360INFO --outfile=frontend/infographic-engine.js --minify",
+    "build:practice": "esbuild editorial/practice.mjs --bundle --platform=browser --format=iife --global-name=FP360PRACTICE --outfile=frontend/practice-engine.js --minify"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",

@@ -240,9 +240,22 @@ async fn export_infographics(payload:String,draft:bool)->R<bool>{
     tmp.as_file().sync_all().map_err(err)?;tmp.persist_noclobber(path).map_err(err)?;
     Ok(true)
 }
+#[tauri::command]
+async fn export_practice(payload:String,scorm:bool,draft:bool)->R<bool>{
+    use base64::{Engine as _,engine::general_purpose::STANDARD};
+    if payload.len()>64*1024*1024{return Err("Archivo demasiado grande.".into());}
+    let bytes=STANDARD.decode(payload).map_err(err)?;
+    if bytes.len()>48*1024*1024||!(if scorm{bytes.starts_with(b"PK\x03\x04")}else{bytes.starts_with(b"<!doctype html>")}){return Err("Archivo no válido o demasiado grande.".into());}
+    let name=format!("FP360_practica_{}.{}",if draft{"borrador"}else{"revision"},if scorm{"zip"}else{"html"});
+    let Some(file)=rfd::AsyncFileDialog::new().set_file_name(&name).add_filter(if scorm{"SCORM 1.2"}else{"HTML"},&[if scorm{"zip"}else{"html"}]).save_file().await else{return Ok(false)};
+    let path=file.path();if path.exists(){return Err("Elige otro nombre: no se sobrescriben documentos.".into());}
+    let mut tmp=tempfile::NamedTempFile::new_in(path.parent().ok_or("Carpeta no válida.")?).map_err(err)?;
+    std::io::Write::write_all(&mut tmp,&bytes).map_err(err)?;
+    tmp.as_file().sync_all().map_err(err)?;tmp.persist_noclobber(path).map_err(err)?;Ok(true)
+}
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![load_library,save_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics])
+        .invoke_handler(tauri::generate_handler![load_library,save_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice])
         .run(tauri::generate_context!())
         .expect("Error al iniciar Motor Editorial FP360");
 }

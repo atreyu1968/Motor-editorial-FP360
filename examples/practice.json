@@ -1,0 +1,35 @@
+{
+  "schema": "fp360.practice.v1",
+  "module": "Módulo de ejemplo",
+  "unit": "Unidad de ejemplo",
+  "title": "Práctica formativa de ejemplo",
+  "intro": "Responde a las actividades. Usa coma o punto decimal, sin separadores de miles.",
+  "criteria": [],
+  "questions": [
+    {
+      "id": "q1",
+      "kind": "choice",
+      "prompt": "¿Cuál es el resultado de 2 + 3?",
+      "criteria": [],
+      "hint": "Suma ambas cantidades.",
+      "feedback": "2 + 3 = 5.",
+      "options": [
+        "4",
+        "5",
+        "6"
+      ],
+      "correct": 1
+    },
+    {
+      "id": "q2",
+      "kind": "number",
+      "prompt": "Calcula el total de una compra ficticia de 100 € con un recargo didáctico del 7 %.",
+      "criteria": [],
+      "hint": "Multiplica 100 por 1,07.",
+      "feedback": "100 × 1,07 = 107 €.",
+      "answer": 107,
+      "tolerance": 0.01,
+      "unit": "€"
+    }
+  ]
+}

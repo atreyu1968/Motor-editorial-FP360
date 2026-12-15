@@ -15,3 +15,5 @@ frontend/docx-engine.js
 frontend/pptx-engine.js
 
 frontend/infographic-engine.js
+
+frontend/practice-engine.js
