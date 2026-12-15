@@ -1,11 +1,11 @@
 {
   "productName": "Motor Editorial FP360",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "identifier": "net.redfp360.motor.editorial",
   "build": {
     "frontendDist": "../frontend",
-    "beforeBuildCommand": "npm run build:pdf",
-    "beforeDevCommand": "npm run build:pdf"
+    "beforeBuildCommand": "npm run build:editorial",
+    "beforeDevCommand": "npm run build:editorial"
   },
   "app": {
     "withGlobalTauri": true,

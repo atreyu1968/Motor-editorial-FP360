@@ -9,3 +9,5 @@ src-tauri/icons/
 *.pfx
 
 frontend/pdf-engine.js
+
+frontend/docx-engine.js
