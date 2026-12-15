@@ -48,22 +48,22 @@ try{
     {id:'p1',value:i===3?'0':'84'},{id:'p2',value:i===3?'0':'1284'},{id:'p3',value:i===3?0:1},{id:'p4',value:'Respuesta ficticia'}
    ],updated:'2026-03-26T12:00:00Z'};
    const p=PF.assess(portfolio,version,evidence,{p4:{points:i===3?0:i===2?3:5,comment:'Valoración ficticia'}});
-   book=G.appendRecord(book,G.recordFromReport(p,m,'p'+i,evidence.updated));
+   book=G.appendRecord(book,G.recordFromEvidence(p,m,evidence,'p'+i,evidence.updated));
    if(i!==4){
     const a=E.assignExam(bank,'bank1',student,1,''),delivery={...evidence,version:a.version,answers:a.questions.map(q=>({id:q.id,value:(i===3||(i===2&&q.ce==='PILOTO-CE2'))?(q.correct+1)%q.options.length:q.correct}))};
     const er=E.gradeExam(bank,'bank1',student,1,'',delivery);
-    book=G.appendRecord(book,G.recordFromReport(er,m,'e'+i,evidence.updated));
+    book=G.appendRecord(book,G.recordFromEvidence(er,m,delivery,'e'+i,evidence.updated));
     if(i===2){
      const before=G.evaluate(book,student);A(before.passed===false&&before.passedCE===1,'La recuperación debe partir de un CE no superado.');
      const b=E.assignExam(bank,'bank1',student,2,'PILOTO-CE2'),recovery={...evidence,version:b.version,answers:b.questions.map(q=>({id:q.id,value:q.correct}))};
-     const er2=E.gradeExam(bank,'bank1',student,2,'PILOTO-CE2',recovery);book=G.appendRecord(book,G.recordFromReport(er2,m,'r'+i,evidence.updated));
+     const er2=E.gradeExam(bank,'bank1',student,2,'PILOTO-CE2',recovery);book=G.appendRecord(book,G.recordFromEvidence(er2,m,recovery,'r'+i,evidence.updated));
     }
    }
    const g=G.evaluate(book,student);grades.push({student,percent:g.percent,passed:g.passed,pending:g.pending});
   }
   A(grades[0].percent===100&&grades[1].percent===100&&grades[2].percent===94&&grades[3].percent===0&&grades[4].percent===null,'Resultados inesperados '+JSON.stringify(grades));
   A(grades[3].passed===false&&grades[4].passed===null,'Estados incorrectos');
-  return {outputs,grades,csv:G.exportCsv(book),tasks:report.tasks.map(t=>t.id)};
+  A(book.records.every(r=>r.verification==='recalculated'),'Registro no contrastado');return {outputs,grades,csv:G.exportCsv(book),tasks:report.tasks.map(t=>t.id)};
  },pilot());
  checks.push('13 tareas con dependencias y revisión simulada','Producción con motores reales y originales JPEG sintéticos','Cinco alumnos: corrección, importación, recuperación y calificación');
  for(const [audience,o] of Object.entries(r.outputs)){

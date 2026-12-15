@@ -1,5 +1,5 @@
-import {validatePortfolio,coverage} from './portfolio.mjs';
-import {assignExam} from './exam.mjs';
+import {validatePortfolio,coverage,assess} from './portfolio.mjs';
+import {assignExam,gradeExam} from './exam.mjs';
 const fail=s=>{throw Error(s)};
 function obj(v,keys){if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length!==keys.length||keys.some(k=>!Object.hasOwn(v,k)))fail('Campos inválidos: '+keys.join(', '))}
 function list(v,min,max){if(!Array.isArray(v)||v.length<min||v.length>max)fail('Cantidad inválida');return v}
@@ -25,7 +25,8 @@ export function validatePlan(p){
 export function validatePlanForModule(p,m){validatePlan(p);if(p.module!==String(m.module).trim())fail('Módulo no coincide');const names=m.units.map(u=>String(u.unit).trim());for(const r of p.outcomes)for(const c of r.criteria)for(const s of c.slots)if(names.filter(n=>n===s.unit).length!==1)fail('Unidad inexistente o ambigua: '+s.unit);return p}
 export function emptyBook(){return {plan:null,records:[]}}
 function validRecord(r){
- obj(r,['id','kind','source','version','student','unit','attempt','scope','imported','scores']);
+ obj(r,['id','kind','source','version','student','unit','attempt','scope','imported','scores',...(Object.hasOwn(r||{},'verification')?['verification']:[])]);
+ if(Object.hasOwn(r,'verification')&&!['recalculated','report-only'].includes(r.verification))fail('Estado de contraste inválido');
  id(r.id);id(r.source);id(r.version);code(r.student);str(r.unit,250);
  if(!['portfolio','exam'].includes(r.kind)||!Number.isInteger(r.attempt)||r.attempt<0||r.attempt>10||typeof r.scope!=='string'||r.scope.length>60||typeof r.imported!=='string'||!Number.isFinite(Date.parse(r.imported)))fail('Registro inválido');
  if(r.kind==='portfolio'&&(r.attempt!==0||r.scope!==''||r.source!==r.version))fail('Origen inválido');
@@ -58,15 +59,40 @@ export function recordFromReport(report,m,recordId,imported){
  }
  if(!Array.isArray(report.criteria)||report.criteria.length!==scores.length)fail('Totales CE incompatibles');
  for(const s of scores){const a=report.criteria.filter(c=>c.ce===s.ce&&c.ra===s.ra);if(a.length!==1||typeof a[0].percent!=='number'||!Number.isFinite(a[0].percent)||Math.abs(a[0].percent-s.percent)>1e-7)fail('Total CE no coincide: '+s.ce)}
- return validRecord({id:recordId,kind,source,version:report.version,student:report.student,unit:d.unit,attempt,scope,imported,scores});
+ return validRecord({id:recordId,kind,source,version:report.version,student:report.student,unit:d.unit,attempt,scope,imported,scores,verification:'report-only'});
+}
+// Compare against the actual delivery. Open answers still require human judgment.
+export function recordFromEvidence(report,m,evidence,recordId,imported){
+ const record=recordFromReport(report,m,recordId,imported);
+ if(!evidence||evidence.student!==record.student||evidence.version!==record.version)fail('Entrega de otro alumno o versión');
+ const master=m.units.flatMap(u=>((record.kind==='portfolio'?u.portfolioDocs:u.examDocs)||[]).filter(r=>r.id===record.source))[0].doc;
+ let recalculated;
+ if(record.kind==='portfolio'){
+  const manual=Object.fromEntries(report.items.filter(i=>i.kind==='open').map(i=>[i.id,{points:i.points,comment:i.comment}]));
+  recalculated=assess(master,record.source,evidence,manual);
+ }else recalculated=gradeExam(master,record.source,record.student,record.attempt,record.scope,evidence);
+ // Compare every expected field, not just totals; property order is irrelevant.
+ const same=(a,b)=>a===b||(a!==null&&b!==null&&typeof a==='object'&&typeof b==='object'&&Array.isArray(a)===Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&same(a[k],b[k])));
+ for(const k of ['items','criteria','outcomes','summary',...(record.kind==='exam'?['policy']:[])])if(!same(recalculated[k],report[k]))fail('El informe no coincide con la entrega original: '+k);
+ return validRecord({...record,verification:'recalculated'});
+}
+export function evidenceKey(e){
+ if(!e||e.schema!=='fp360.portfolio.evidence.v1')fail('Formato de entrega desconocido');
+ id(e.version);code(e.student);if(e.finished!==true)fail('Entrega no finalizada');
+ return JSON.stringify([e.version,e.student]);
+}
+export function indexEvidence(deliveries){
+ const index=new Map(),duplicates=new Set();
+ for(const e of deliveries){const key=evidenceKey(e);if(index.has(key))duplicates.add(key);index.set(key,e)}
+ return {get(report){const key=JSON.stringify([report.version,report.student]);if(duplicates.has(key))fail('Varias entregas para el mismo alumno y versión; selecciona solo la definitiva');return index.get(key)}};
 }
 const assignment=r=>JSON.stringify([r.kind,r.source,r.version,r.student]);
-export function appendRecord(book,r){normalizeBook(book);validRecord(r);if(!book.plan||!book.plan.students.some(s=>s.code===r.student))fail('Alumno no incluido');if(book.records.length>=5000)fail('Límite de informes');if(book.records.some(a=>a.id===r.id))fail('ID repetido');const old=book.records.filter(a=>assignment(a)===assignment(r));if(old.length&&JSON.stringify(old.at(-1).scores)===JSON.stringify(r.scores))fail('Informe ya registrado');return {...book,records:[...book.records,r]}}
+export function appendRecord(book,r){normalizeBook(book);validRecord(r);if(!book.plan||!book.plan.students.some(s=>s.code===r.student))fail('Alumno no incluido');if(book.records.length>=5000)fail('Límite de informes');if(book.records.some(a=>a.id===r.id))fail('ID repetido');const old=book.records.filter(a=>assignment(a)===assignment(r));if(old.length){const prior=old.at(-1);if(prior.verification==='recalculated'&&r.verification!=='recalculated')fail('No se puede sustituir una entrega contrastada por un informe sin entrega');if(JSON.stringify(prior.scores)===JSON.stringify(r.scores)&&(prior.verification||'report-only')===(r.verification||'report-only'))fail('Informe ya registrado');}return {...book,records:[...book.records,r]}}
 export function evaluate(book,student){
  normalizeBook(book);const p=book.plan;if(!p)fail('Configura el plan');const who=p.students.find(s=>s.code===student);if(!who)fail('Alumno no incluido');
  const seen=new Map();book.records.forEach((r,order)=>{if(r.student===student)seen.set(assignment(r),{r,order})});const records=[...seen.values()];
  const outcomes=p.outcomes.map(ra=>{const criteria=ra.criteria.map(c=>{
- const slots=c.slots.map(slot=>{const candidates=records.filter(({r})=>r.kind===slot.kind&&r.unit===slot.unit).flatMap(({r,order})=>r.scores.filter(v=>v.ra===ra.id&&v.ce===c.id&&v.text===c.text).map(v=>({record:r.id,percent:v.percent,source:r.source,attempt:r.attempt,scope:r.scope,order})));candidates.sort((a,b)=>p.rules.recovery==='best'?b.percent-a.percent||b.order-a.order:b.order-a.order);return {...slot,selected:candidates[0]||null}});
+ const slots=c.slots.map(slot=>{const candidates=records.filter(({r})=>r.kind===slot.kind&&r.unit===slot.unit).flatMap(({r,order})=>r.scores.filter(v=>v.ra===ra.id&&v.ce===c.id&&v.text===c.text).map(v=>({record:r.id,percent:v.percent,source:r.source,attempt:r.attempt,scope:r.scope,verification:r.verification||'report-only',order})));candidates.sort((a,b)=>p.rules.recovery==='best'?b.percent-a.percent||b.order-a.order:b.order-a.order);return {...slot,selected:candidates[0]||null}});
  const percent=slots.some(s=>!s.selected)?null:slots.reduce((s,v)=>s+v.selected.percent*v.weight/100,0);return {id:c.id,weight:c.weight,percent,passed:percent===null?null:percent+1e-9>=p.rules.ceMin,slots}});
  const percent=criteria.some(c=>c.percent===null)?null:criteria.reduce((s,c)=>s+c.percent*c.weight/100,0);return {id:ra.id,weight:ra.weight,criteria,percent,passed:percent===null?null:percent+1e-9>=p.rules.raMin}});
  const ce=outcomes.flatMap(r=>r.criteria),pending=ce.filter(c=>c.percent===null).length,passedCE=ce.filter(c=>c.passed===true).length,coverage=100*passedCE/ce.length,percent=pending?null:outcomes.reduce((s,r)=>s+r.percent*r.weight/100,0);
@@ -76,8 +102,8 @@ export function evaluate(book,student){
 const csvCell=x=>{let s=String(x??'');if(/^\s*[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
 export function exportCsv(book){
  normalizeBook(book);if(!book.plan)fail('Falta plan');
- const rows=[['Grupo','Código','RA','CE','Resultado CE (%)','Resultado RA (%)','Módulo (%)','CE superados','CE totales','Estado','Evidencias seleccionadas']];
+ const rows=[['Grupo','Código','RA','CE','Resultado CE (%)','Resultado RA (%)','Módulo (%)','CE superados','CE totales','Estado','Evidencias seleccionadas','Contraste de evidencias']];
  const fmt=n=>n===null?'':round(n).toFixed(2).replace('.',',');
- for(const s of book.plan.students){const g=evaluate(book,s.code);for(const r of g.outcomes)for(const c of r.criteria)rows.push([g.group,g.student,r.id,c.id,fmt(c.percent),fmt(r.percent),fmt(g.percent),g.passedCE,g.totalCE,g.passed===null?'PENDIENTE':g.passed?'PROPUESTA SUPERADO':'PROPUESTA NO SUPERADO',c.slots.map(v=>v.selected?.record||'PENDIENTE').join(' | ')])}
+ for(const s of book.plan.students){const g=evaluate(book,s.code);for(const r of g.outcomes)for(const c of r.criteria)rows.push([g.group,g.student,r.id,c.id,fmt(c.percent),fmt(r.percent),fmt(g.percent),g.passedCE,g.totalCE,g.passed===null?'PENDIENTE':g.passed?'PROPUESTA SUPERADO':'PROPUESTA NO SUPERADO',c.slots.map(v=>v.selected?.record||'PENDIENTE').join(' | '),c.slots.map(v=>!v.selected?'PENDIENTE':v.selected.verification==='recalculated'?'CONTRASTADA':'SOLO INFORME').join(' | ')])}
  return '\uFEFF'+rows.map(r=>r.map(csvCell).join(';')).join('\r\n');
 }
