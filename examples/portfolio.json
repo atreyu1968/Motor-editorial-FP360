@@ -1,0 +1,74 @@
+{
+  "schema": "fp360.portfolio.v1",
+  "module": "Módulo ficticio",
+  "unit": "Unidad ficticia",
+  "title": "Portafolio de demostración",
+  "instructions": "Responde con tu código asignado.",
+  "minimumPerCE": 1,
+  "outcomes": [
+    {
+      "id": "RA1",
+      "text": "Resultado ficticio, no curricular.",
+      "criteria": [
+        {
+          "id": "RA1.a",
+          "text": "Criterio ficticio A."
+        },
+        {
+          "id": "RA1.b",
+          "text": "Criterio ficticio B."
+        }
+      ]
+    }
+  ],
+  "activities": [
+    {
+      "id": "a1",
+      "ce": "RA1.a",
+      "kind": "choice",
+      "difficulty": "basic",
+      "prompt": "¿Cuál es el resultado de 2+3?",
+      "points": 2,
+      "options": [
+        "4",
+        "5",
+        "6"
+      ],
+      "correct": 1
+    },
+    {
+      "id": "a2",
+      "ce": "RA1.a",
+      "kind": "number",
+      "difficulty": "intermediate",
+      "prompt": "Calcula 10 × 4.",
+      "points": 3,
+      "answer": 40,
+      "tolerance": 0.01,
+      "unit": ""
+    },
+    {
+      "id": "a3",
+      "ce": "RA1.b",
+      "kind": "open",
+      "difficulty": "advanced",
+      "prompt": "Explica cómo comprobar una operación.",
+      "points": 5,
+      "solution": "SOLUCION_PRIVADA_123",
+      "rubric": [
+        {
+          "points": 0,
+          "description": "Sin evidencia."
+        },
+        {
+          "points": 3,
+          "description": "Explicación parcial."
+        },
+        {
+          "points": 5,
+          "description": "Justificación completa."
+        }
+      ]
+    }
+  ]
+}

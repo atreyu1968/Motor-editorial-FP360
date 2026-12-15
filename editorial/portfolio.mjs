@@ -1,0 +1,152 @@
+export const SCHEMA='fp360.portfolio.v1';
+const fail=(s)=>{throw Error(s)};
+function obj(x,keys){if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).length!==keys.length||keys.some(k=>!Object.hasOwn(x,k)))fail('Campos incorrectos: '+keys.join(', '))}
+function str(x,max,empty=false){if(typeof x!=='string'||(!empty&&!x.trim())||x.length>max||/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(x))fail('Texto no válido');return x}
+function id(x){if(typeof x!=='string'||!/^[A-Za-z0-9_.-]{1,60}$/.test(x))fail('Identificador no válido');return x}
+function arr(x,min,max){if(!Array.isArray(x)||x.length<min||x.length>max)fail('Cantidad de elementos fuera de límites');return x}
+const finite=(x,min,max)=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=max;
+export function validatePortfolio(d){
+ obj(d,['schema','module','unit','title','instructions','minimumPerCE','outcomes','activities']);
+ if(d.schema!==SCHEMA)fail('Versión no admitida');
+ for(const k of ['module','unit','title'])str(d[k],250);str(d.instructions,6000);
+ if(!Number.isInteger(d.minimumPerCE)||d.minimumPerCE<1||d.minimumPerCE>20)fail('Mínimo por CE: 1–20');
+ const ra=new Set(),ce=new Map(),ids=new Set();
+ for(const r of arr(d.outcomes,1,30)){
+  obj(r,['id','text','criteria']);id(r.id);str(r.text,3000);if(ra.has(r.id))fail('RA duplicado');ra.add(r.id);
+  for(const c of arr(r.criteria,1,30)){obj(c,['id','text']);id(c.id);str(c.text,3000);if(ce.has(c.id))fail('CE duplicado');ce.set(c.id,0)}
+ }
+ for(const a of arr(d.activities,1,200)){
+  const fields=['id','ce','kind','difficulty','prompt','points'];
+  if(a.kind==='choice')fields.push('options','correct');
+  else if(a.kind==='number')fields.push('answer','tolerance','unit');
+  else if(a.kind==='open')fields.push('rubric','solution');
+  else fail('Tipo de actividad desconocido');
+  obj(a,fields);id(a.id);if(ids.has(a.id))fail('Actividad duplicada');ids.add(a.id);
+  if(!ce.has(a.ce))fail('CE no declarado: '+a.ce);ce.set(a.ce,ce.get(a.ce)+1);
+  if(!['basic','intermediate','advanced'].includes(a.difficulty))fail('Dificultad inválida');
+  str(a.prompt,8000);if(!Number.isInteger(a.points)||!finite(a.points,1,100))fail('Puntos inválidos');
+  if(a.kind==='choice'){
+   arr(a.options,2,6).forEach(v=>str(v,1200));if(new Set(a.options.map(v=>v.trim().toLowerCase())).size!==a.options.length||!Number.isInteger(a.correct)||a.correct<0||a.correct>=a.options.length)fail('Opciones o respuesta incorrectas');
+  }else if(a.kind==='number'){
+   if(!finite(a.answer,-1e12,1e12)||!finite(a.tolerance,0,1e12))fail('Respuesta o tolerancia inválida');str(a.unit,80,true);
+  }else{
+   str(a.solution,6000);let last=-1;
+   for(const level of arr(a.rubric,2,10)){obj(level,['points','description']);if(!Number.isInteger(level.points)||!finite(level.points,0,a.points)||level.points<=last)fail('Niveles de rúbrica no crecientes');str(level.description,2000);last=level.points}
+   if(a.rubric[0].points!==0||last!==a.points)fail('Rúbrica debe incluir cero y máximo');
+  }
+ }
+ if(new TextEncoder().encode(JSON.stringify(d)).length>512*1024)fail('Máximo 512 KiB');
+ return d;
+}
+export function parsePortfolio(raw){
+ if(typeof raw!=='string'||raw.length>1048576||new TextEncoder().encode(raw).length>1048576)fail('Entrada demasiado grande');
+ const s=raw.trim(),f=s.match(/^\x60\x60\x60(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n\x60\x60\x60$/i);
+ return validatePortfolio(JSON.parse(f?f[1]:s));
+}
+export function coverage(d){
+ validatePortfolio(d);
+ return d.outcomes.flatMap(r=>r.criteria.map(c=>{
+  const a=d.activities.filter(x=>x.ce===c.id);
+  return {ra:r.id,ce:c.id,text:c.text,count:a.length,required:d.minimumPerCE,covered:a.length>=d.minimumPerCE,points:a.reduce((s,x)=>s+x.points,0),open:a.filter(x=>x.kind==='open').length};
+ }));
+}
+export function studentDocument(d,version){
+ validatePortfolio(d);id(version);
+ if(coverage(d).some(c=>!c.covered))fail('Cobertura insuficiente: completa todos los CE antes de exportar');
+ return {schema:'fp360.portfolio.student.v1',version,module:d.module,unit:d.unit,title:d.title,instructions:d.instructions,
+  activities:d.activities.map(a=>{
+   const out={id:a.id,ce:a.ce,kind:a.kind,difficulty:a.difficulty,prompt:a.prompt,points:a.points};
+   if(a.kind==='choice')out.options=[...a.options];
+   if(a.kind==='number')out.unit=a.unit;
+   return out;
+  })};
+}
+// Shared evidence rules, serialized into student HTML. No answer key.
+export function evidenceRules(){
+ function number(v){if(typeof v!=='string'||v.length>40||!/^[-+]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(v.trim()))return null;const n=Number(v.trim().replace(',','.'));return Number.isFinite(n)&&Math.abs(n)<=1e12?n:null}
+ function valid(a,v){return v===null||(a.kind==='choice'?Number.isInteger(v)&&v>=0&&v<a.options.length:a.kind==='number'?number(v)!==null:typeof v==='string'&&v.length<=4000&&v.trim().length>0)}
+ function check(e,d){
+  if(!e||Object.keys(e).length!==6||e.schema!=='fp360.portfolio.evidence.v1'||e.version!==d.version||typeof e.student!=='string'||!/^[A-Za-z0-9_-]{1,40}$/.test(e.student)||typeof e.finished!=='boolean'||!Array.isArray(e.answers)||e.answers.length!==d.activities.length||typeof e.updated!=='string'||e.updated.length>35||!Number.isFinite(Date.parse(e.updated)))throw Error('Evidencia incompatible');
+  for(let i=0;i<e.answers.length;i++){const a=e.answers[i];if(!a||Object.keys(a).length!==2||a.id!==d.activities[i].id||!valid(d.activities[i],a.value)||(e.finished&&a.value===null))throw Error('Respuesta inválida o incompleta: '+d.activities[i].id)}
+  return e;
+ }
+ return {number,valid,check};
+}
+export function assess(d,version,evidence,manual={}){
+ const pub=studentDocument(d,version),R=evidenceRules();R.check(evidence,pub);
+ if(!evidence.finished)fail('Evidencia no finalizada: no se califica como entrega');
+ if(!manual||typeof manual!=='object'||Array.isArray(manual))fail('Rúbricas no válidas');
+ for(const k of Object.keys(manual))if(!d.activities.some(a=>a.id===k&&a.kind==='open'))fail('Valoración de actividad desconocida: '+k);
+ const items=d.activities.map((a,i)=>{
+  const v=evidence.answers[i].value;let points=null,comment='';
+  if(a.kind==='choice')points=v===a.correct?a.points:0;
+  else if(a.kind==='number')points=Math.abs(R.number(v)-a.answer)<=a.tolerance+Number.EPSILON*Math.max(1,Math.abs(a.answer))*4?a.points:0;
+  else if(Object.hasOwn(manual,a.id)){
+   const mark=manual[a.id];obj(mark,['points','comment']);str(mark.comment,2000);
+   if(!a.rubric.some(l=>l.points===mark.points))fail('Nivel no incluido en rúbrica: '+a.id);
+   points=mark.points;comment=mark.comment;
+  }
+  return {id:a.id,ce:a.ce,kind:a.kind,points,max:a.points,comment,pending:points===null};
+ });
+ function aggregate(rows){
+  const max=rows.reduce((s,r)=>s+r.max,0),earned=rows.reduce((s,r)=>s+(r.points??0),0),pending=rows.filter(r=>r.pending).length;
+  return {max,earned,pending,percent:pending||!max?null:Math.round(10000*earned/max)/100};
+ }
+ const criteria=coverage(d).map(c=>({...c,...aggregate(items.filter(i=>i.ce===c.ce))}));
+ const outcomes=d.outcomes.map(r=>({ra:r.id,...aggregate(items.filter(i=>r.criteria.some(c=>c.id===i.ce)))}));
+ return {schema:'fp360.portfolio.report.v1',version,student:evidence.student,module:d.module,unit:d.unit,items,criteria,outcomes,summary:aggregate(items),status:'REVISIÓN DOCENTE PENDIENTE',warning:'La evidencia local no autentica identidad ni autoría. Puntuación por suma de puntos, no calificación oficial ni aplicación de ponderaciones de programación.'};
+}
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+function runtime(d,R){
+ const $=id=>document.getElementById(id),el=(tag,s)=>{const e=document.createElement(tag);if(s!==undefined)e.textContent=s;return e};
+ let e=null,verified='',locked=false,closed=false;
+ const key=()=> 'fp360.portfolio.'+d.version+'.'+e.student;
+ const serial=()=>JSON.stringify(e);
+ const fresh=student=>({schema:'fp360.portfolio.evidence.v1',version:d.version,student,finished:false,answers:d.activities.map(a=>({id:a.id,value:null})),updated:new Date().toISOString()});
+ function msg(s){$('status').textContent=s}
+ function persist(){try{localStorage.setItem(key(),serial());return true}catch(err){msg('Almacenamiento no disponible. Conserva una copia JSON.');return false}}
+ function refresh(){
+  const complete=e&&e.answers.every(a=>a.value!==null),ok=e&&verified===serial();
+  $('download').disabled=!e||locked||closed;$('verify').disabled=!e||locked||closed;
+  $('finish').disabled=!e||locked||closed||e.finished||!complete||!ok;
+  $('exit').disabled=!e||locked||closed||!ok;
+  $('restore').disabled=!e||closed||e.finished;
+  $('progress').textContent=e?e.answers.filter(a=>a.value!==null).length+' / '+d.activities.length+' respuestas · '+(e.finished?'Entrega final':'En elaboración')+(ok?' · Copia verificada':' · Copia pendiente'):'Identifica tu código de entrega.';
+  $('activities').querySelectorAll('input,textarea').forEach(x=>x.disabled=locked||closed||e.finished);
+ }
+ function change(i,v){if(locked||closed||e.finished)return;e.answers[i].value=R.valid(d.activities[i],v)?v:null;e.updated=new Date().toISOString();verified='';if(persist())msg('Progreso guardado en este navegador.');refresh()}
+ function render(){
+  const root=$('activities');root.replaceChildren();
+  if(!e){refresh();return}
+  d.activities.forEach((a,i)=>{
+   const card=el('section');card.className='card';card.append(el('h2','Actividad '+(i+1)+' · '+a.id),el('p',a.ce+' · '+a.difficulty+' · '+a.points+' puntos'),el('p',a.prompt));
+   if(a.kind==='choice'){const fs=el('fieldset');fs.append(el('legend','Selecciona una respuesta'));a.options.forEach((v,j)=>{const label=el('label'),x=el('input');x.type='radio';x.name='a'+i;x.checked=e.answers[i].value===j;x.onchange=()=>change(i,j);label.append(x,document.createTextNode(' '+v));fs.append(label)});card.append(fs)}
+   else{const label=el('label',a.kind==='number'?'Respuesta numérica '+a.unit+' (sin separador de miles)':'Respuesta razonada'),x=el(a.kind==='open'?'textarea':'input');if(a.kind==='number'){x.inputMode='decimal';x.maxLength=40}else{x.rows=6;x.maxLength=4000}x.value=e.answers[i].value??'';x.oninput=()=>{const v=x.value;change(i,R.valid(a,v)?v:null);x.setAttribute('aria-invalid',String(v!==''&&!R.valid(a,v)))};label.append(x);card.append(label)}
+   root.append(card);
+  });refresh();
+ }
+ $('start').onclick=()=>{
+  if(e)return;const student=$('student').value.trim();if(!/^[A-Za-z0-9_-]{1,40}$/.test(student)){msg('Introduce el código asignado, sin nombres ni DNI.');return}
+  e=fresh(student);$('student').disabled=true;$('start').disabled=true;
+  let raw=null;try{raw=localStorage.getItem(key())}catch(err){msg('Almacenamiento no disponible: trabaja con copias.')}
+  if(raw){try{const old=R.check(JSON.parse(raw),d);if(old.student!==student)throw Error('Código distinto');e=old;msg('Progreso recuperado.')}catch(err){locked=true;msg('Estado local dañado. Recupera una copia válida; no se sobrescribirá automáticamente.')}}
+  render();
+ };
+ $('download').onclick=()=>{if(!e||locked||closed)return;const url=URL.createObjectURL(new Blob([serial()],{type:'application/json'})),a=el('a');a.href=url;a.download='FP360_'+d.version+'_'+e.student+(e.finished?'_entrega':'_copia')+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);msg('Selecciona el archivo descargado para verificarlo.')};
+ $('verify').onclick=()=>$('verifyFile').click();
+ $('verifyFile').onchange=async()=>{const f=$('verifyFile').files[0];$('verifyFile').value='';if(!f||!e||locked||closed)return;try{if(f.size>4000000)throw Error('Archivo demasiado grande');const raw=await f.text();R.check(JSON.parse(raw),d);if(raw!==serial())throw Error('No coincide exactamente con el estado actual');verified=serial();msg('Copia verificada.')}catch(err){verified='';msg(err.message)}refresh()};
+ $('restore').onclick=()=>$('restoreFile').click();
+ $('restoreFile').onchange=async()=>{const f=$('restoreFile').files[0];$('restoreFile').value='';if(!f||!e||e.finished||closed)return;try{if(f.size>4000000)throw Error('Archivo demasiado grande');const incoming=R.check(JSON.parse(await f.text()),d);if(incoming.student!==e.student||e.finished||closed)throw Error('Código o estado incompatible');if(!confirm('¿Recuperar copia y sustituir el progreso local?'))return;e=incoming;locked=false;verified='';persist();render()}catch(err){msg(err.message)}};
+ $('finish').onclick=()=>{if(!e||locked||closed||e.finished||verified!==serial()||e.answers.some(a=>a.value===null))return;if(!confirm('¿Cerrar la edición? Tendrás que descargar y verificar la entrega final.'))return;e.finished=true;e.updated=new Date().toISOString();verified='';persist();render();msg('Descarga y verifica la entrega final antes de salir.')};
+ $('exit').onclick=()=>{if(!e||locked||closed||verified!==serial())return;persist();closed=true;refresh();msg('Salida controlada. Puedes cerrar la pestaña. Entrega al docente el JSON finalizado.')};
+ window.addEventListener('beforeunload',event=>{if(e&&!closed&&verified!==serial()){event.preventDefault();event.returnValue=''}});
+ refresh();
+}
+export function buildPortfolioHtml(d,version,images={},draft=true){
+ const pub=studentDocument(d,version),a=images.roles||{};
+ if(!draft&&(!a.header||!a.footer))fail('Faltan cabecera y pie');
+ const img=(x,alt)=>{if(!x)return '';if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(x.data))fail('Imagen inválida');return '<img class="band" src="'+x.data+'" alt="'+alt+'">'};
+ const data=JSON.stringify(pub).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
+ const script='('+runtime.toString()+')('+data+',('+evidenceRules.toString()+')());';
+ return '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; script-src &#39;unsafe-inline&#39;; style-src &#39;unsafe-inline&#39;; img-src data: blob:; connect-src &#39;none&#39;; base-uri &#39;none&#39;"><title>'+esc(pub.title)+'</title><style>*{box-sizing:border-box}body{margin:0;background:#edf2f5;color:#193548;font:16px/1.6 system-ui,Arial;overflow-wrap:anywhere}main{max-width:1000px;margin:auto;padding:20px}header,footer{background:#103b62;color:white;padding:20px 24px}.band{width:100%;height:90px;object-fit:cover;display:block}.card{background:white;border:1px solid #cbd9df;border-radius:12px;padding:24px;margin:16px 0}label{display:block;padding:6px}textarea,input:not([type=radio]){display:block;width:100%;font:inherit;padding:10px;border:1px solid #819ba9;border-radius:5px}button{font:inherit;padding:10px 14px;margin:5px;background:#007f83;color:white;border:0;border-radius:5px}button:disabled{opacity:.5}p{white-space:pre-wrap}fieldset{min-width:0}input[aria-invalid=true]{border:2px solid #b52d36}:focus-visible{outline:3px solid #d6a43b}</style></head><body>'+img(a.header,'Cabecera original')+'<header><p>'+(draft?'BORRADOR | ':'REVISIÓN DOCENTE | ')+'PORTAFOLIO EVALUABLE</p><h1>'+esc(pub.title)+'</h1><p>'+esc(pub.module+' | '+pub.unit)+'</p></header><main><section class="card"><p>'+esc(pub.instructions)+'</p><p>No se incluyen las soluciones. La evidencia local no certifica autoría ni impide utilizar otras herramientas. Usa exclusivamente tu código asignado, no datos identificativos.</p><label>Código de entrega<input id="student" maxlength="40"></label><button id="start">Abrir portafolio</button><p id="progress" aria-live="polite"></p></section><div id="activities"></div><section class="card"><h2>Copias y entrega</h2><p>Descarga y verifica el archivo real antes de finalizar. Después de finalizar, descarga y verifica el nuevo archivo de entrega. No se puede impedir el cierre externo del navegador.</p><button id="download">Descargar JSON</button><button id="verify">Verificar copia</button><button id="finish">Finalizar entrega</button><button id="exit">Cerrar actividad</button><button id="restore">Recuperar copia</button><input hidden type="file" id="verifyFile" accept=".json"><input hidden type="file" id="restoreFile" accept=".json"><p id="status" role="status"></p></section></main>'+img(a.footer,'Pie original')+'<footer>Motor Editorial FP360</footer><script>'+script+'</script></body></html>';
+}
