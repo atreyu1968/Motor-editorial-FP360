@@ -1,4 +1,4 @@
-# Motor Editorial FP360 · 0.3.0 alfa
+# Motor Editorial FP360 · 0.4.0 alfa
 
 Compositor de prompts para Formación Profesional, cualquier familia, módulo y unidad. Parte del HTML universal desarrollado para el curso de IA docente.
 
@@ -30,7 +30,7 @@ Selecciona módulo, unidad y plataforma. Introduce los textos oficiales o aporta
 1. Validación de instalación, interfaz, portapapeles, guardado y exportación en Windows.
 2. Biblioteca de activos originales y versiones (implementación alfa); restauración guiada y copia ZIP por módulo pendientes.
 3. Taller editorial JSON v1: contrato de intercambio, importación, validación estructural, previsualización y versiones por unidad (implementación alfa). Contraste curricular y motor de renderizado pendientes.
-4. Motor editorial local DOCX/PDF con portadas a página completa, cabeceras/pies gráficos, relleno de celdas y recuadros, tablas multipágina y revisión renderizada.
+4. Motor PDF local (alfa 0.4.0), DOCX y auditoría visual automatizada pendientes.
 5. Presentaciones, infografías, HTML y SCORM; copias antes de salida controlada.
 6. Portafolios, pruebas objetivas y corrección por RA/CE.
 7. Integración API opcional y segura, aprobación antes de enviar archivos, límites de consumo y almacén de credenciales.
@@ -39,4 +39,8 @@ No se publican claves API, documentos reales del alumnado ni datos personales. E
 
 ## Taller editorial universal
 
-Selecciona el tipo de documento, copia su prompt JSON, pégalo en el proveedor elegido y recupera la respuesta. Valida y previsualiza antes de guardar. La estructura distingue alumnado y profesorado, referencias a criterios y cinco tipos de bloque: párrafo, lista, recuadro, tabla e imagen local. La validación no certifica exactitud curricular o didáctica; señala criterios no contrastados, referencias de imágenes no localizadas y discrepancias de proyecto. Los documentos se guardan por unidad como versiones independientes en la biblioteca JSON/SQLite. Límite inicial: 512 KiB/documento, 30 versiones/unidad y 28 MiB para la biblioteca al guardar un documento. La exportación JSON individual es interoperable. No se renderizan aún PDF, DOCX ni imágenes; la vista previa es estructural y el contenido importado se trata como texto, no código. Véase [contrato editorial](docs/editorial-v1.md) y [ejemplo](examples/manual.json).
+Selecciona el tipo de documento, copia su prompt JSON, pégalo en el proveedor elegido y recupera la respuesta. Valida y previsualiza antes de guardar. La estructura distingue alumnado y profesorado, referencias a criterios y cinco tipos de bloque: párrafo, lista, recuadro, tabla e imagen local. La validación no certifica exactitud curricular o didáctica; señala criterios no contrastados, referencias de imágenes no localizadas y discrepancias de proyecto. Los documentos se guardan por unidad como versiones independientes en la biblioteca JSON/SQLite. Límite inicial: 512 KiB/documento, 30 versiones/unidad y 28 MiB para la biblioteca al guardar un documento. La exportación JSON individual es interoperable. Se genera PDF local mediante el motor alfa; DOCX sigue pendiente. La vista previa es estructural y el contenido importado se trata como texto, no código. Véase [contrato editorial](docs/editorial-v1.md) y [ejemplo](examples/manual.json).
+
+## Exportación PDF (alfa)
+
+En Taller editorial selecciona una versión guardada y Generar PDF para revisión. El motor local jsPDF compone A4 con portada de imagen a sangre (recorte centrado sin deformación), cabecera/pie de activos originales activos, márgenes configurables, texto envuelto, tablas con cabeceras repetidas y filas divisibles, recuadros paginables y numeración. Si faltan activos aprobados o referencias, solicita confirmación y marca BORRADOR. Las imágenes se decodifican localmente y se convierten a JPEG para el PDF sin alterar el original. Los archivos finales no se sobrescriben. Usa fuentes PDF estándar WinAnsi (castellano y símbolos compatibles); rechaza caracteres no representables. La comprobación de límites geométricos no sustituye la revisión visual, accesibilidad ni contraste curricular. No hay exportación DOCX todavía. No incluye índices automáticos en esta alfa. Abre y revisa el PDF antes de distribuirlo. El bundle frontend/pdf-engine.js se genera con npm run build:pdf (automático en Tauri); el HTML fuente por sí solo no incluye el motor.

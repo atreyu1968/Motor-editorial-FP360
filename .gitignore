@@ -7,3 +7,5 @@ src-tauri/icons/
 .env.*
 *.pem
 *.pfx
+
+frontend/pdf-engine.js
