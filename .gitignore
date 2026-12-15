@@ -23,3 +23,5 @@ frontend/portfolio-engine.js
 frontend/exam-engine.js
 
 frontend/gradebook-engine.js
+
+frontend/production-engine.js

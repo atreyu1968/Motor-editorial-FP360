@@ -1,19 +1,20 @@
 {
   "name": "motor-editorial-fp360",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "scripts": {
     "tauri": "tauri",
     "test": "node --test tests/*.test.mjs",
     "build:pdf": "esbuild editorial/pdf.mjs --bundle --platform=browser --format=iife --global-name=FP360PDF --outfile=frontend/pdf-engine.js --minify",
     "build:docx": "esbuild editorial/docx.mjs --bundle --platform=browser --format=iife --global-name=FP360DOCX --outfile=frontend/docx-engine.js --minify",
-    "build:editorial": "npm run build:pdf && npm run build:docx && npm run build:pptx && npm run build:infographic && npm run build:practice && npm run build:portfolio && npm run build:exam && npm run build:gradebook",
+    "build:editorial": "npm run build:pdf && npm run build:docx && npm run build:pptx && npm run build:infographic && npm run build:practice && npm run build:portfolio && npm run build:exam && npm run build:gradebook && npm run build:production",
     "build:pptx": "esbuild editorial/pptx.mjs --bundle --platform=browser --format=iife --global-name=FP360PPTX --outfile=frontend/pptx-engine.js --minify",
     "build:infographic": "esbuild editorial/infographic.mjs --bundle --platform=browser --format=iife --global-name=FP360INFO --outfile=frontend/infographic-engine.js --minify",
     "build:practice": "esbuild editorial/practice.mjs --bundle --platform=browser --format=iife --global-name=FP360PRACTICE --outfile=frontend/practice-engine.js --minify",
     "build:portfolio": "esbuild editorial/portfolio.mjs --bundle --platform=browser --format=iife --global-name=FP360PORTFOLIO --outfile=frontend/portfolio-engine.js --minify",
     "build:exam": "esbuild editorial/exam.mjs --bundle --platform=browser --format=iife --global-name=FP360EXAM --outfile=frontend/exam-engine.js --minify",
-    "build:gradebook": "esbuild editorial/gradebook.mjs --bundle --platform=browser --format=iife --global-name=FP360GRADE --outfile=frontend/gradebook-engine.js --minify"
+    "build:gradebook": "esbuild editorial/gradebook.mjs --bundle --platform=browser --format=iife --global-name=FP360GRADE --outfile=frontend/gradebook-engine.js --minify",
+    "build:production": "esbuild editorial/production.mjs --bundle --platform=browser --format=iife --global-name=FP360PRODUCTION --outfile=frontend/production-engine.js --minify"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",

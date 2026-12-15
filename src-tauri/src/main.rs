@@ -296,10 +296,23 @@ async fn export_gradebook(name:String,content:String)->R<bool>{
     std::io::Write::write_all(&mut tmp,content.as_bytes()).map_err(err)?;
     tmp.as_file().sync_all().map_err(err)?;tmp.persist_noclobber(path).map_err(err)?;Ok(true)
 }
+#[tauri::command]
+async fn export_production(payload:String,audience:String)->R<bool>{
+    use base64::{Engine as _,engine::general_purpose::STANDARD};
+    let name=match audience.as_str(){"alumnado"=>"FP360_unidad_ALUMNADO.zip","profesorado"=>"FP360_unidad_PROFESORADO_RESERVADO.zip",_=>return Err("Destinatario no válido.".into())};
+    if payload.len()>64*1024*1024{return Err("Archivo demasiado grande.".into());}
+    let bytes=STANDARD.decode(payload).map_err(err)?;
+    if bytes.len()>48*1024*1024||!bytes.starts_with(b"PK\x03\x04"){return Err("ZIP no válido o demasiado grande.".into());}
+    let Some(file)=rfd::AsyncFileDialog::new().set_file_name(name).add_filter("ZIP",&["zip"]).save_file().await else{return Ok(false)};
+    let path=file.path();if path.exists(){return Err("Elige otro nombre: no se sobrescriben archivos.".into());}
+    let mut tmp=tempfile::NamedTempFile::new_in(path.parent().ok_or("Carpeta no válida.")?).map_err(err)?;
+    std::io::Write::write_all(&mut tmp,&bytes).map_err(err)?;
+    tmp.as_file().sync_all().map_err(err)?;tmp.persist_noclobber(path).map_err(err)?;Ok(true)
+}
 mod api;
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![load_library,save_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook,api::api_generate])
+        .invoke_handler(tauri::generate_handler![load_library,save_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook,export_production,api::api_generate])
         .run(tauri::generate_context!())
         .expect("Error al iniciar Motor Editorial FP360");
 }
