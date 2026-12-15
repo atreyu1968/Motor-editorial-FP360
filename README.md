@@ -1,4 +1,4 @@
-# Motor Editorial FP360 · 0.2.0 alfa
+# Motor Editorial FP360 · 0.3.0 alfa
 
 Compositor de prompts para Formación Profesional, cualquier familia, módulo y unidad. Parte del HTML universal desarrollado para el curso de IA docente.
 
@@ -29,10 +29,14 @@ Selecciona módulo, unidad y plataforma. Introduce los textos oficiales o aporta
 
 1. Validación de instalación, interfaz, portapapeles, guardado y exportación en Windows.
 2. Biblioteca de activos originales y versiones (implementación alfa); restauración guiada y copia ZIP por módulo pendientes.
-3. Esquema común de intercambio de contenidos y validación de referencias RA/CE.
+3. Taller editorial JSON v1: contrato de intercambio, importación, validación estructural, previsualización y versiones por unidad (implementación alfa). Contraste curricular y motor de renderizado pendientes.
 4. Motor editorial local DOCX/PDF con portadas a página completa, cabeceras/pies gráficos, relleno de celdas y recuadros, tablas multipágina y revisión renderizada.
 5. Presentaciones, infografías, HTML y SCORM; copias antes de salida controlada.
 6. Portafolios, pruebas objetivas y corrección por RA/CE.
 7. Integración API opcional y segura, aprobación antes de enviar archivos, límites de consumo y almacén de credenciales.
 
 No se publican claves API, documentos reales del alumnado ni datos personales. El repositorio es público. La versión alfa compone instrucciones, no genera todavía documentos editoriales por sí misma. No se han ejecutado pruebas de API.
+
+## Taller editorial universal
+
+Selecciona el tipo de documento, copia su prompt JSON, pégalo en el proveedor elegido y recupera la respuesta. Valida y previsualiza antes de guardar. La estructura distingue alumnado y profesorado, referencias a criterios y cinco tipos de bloque: párrafo, lista, recuadro, tabla e imagen local. La validación no certifica exactitud curricular o didáctica; señala criterios no contrastados, referencias de imágenes no localizadas y discrepancias de proyecto. Los documentos se guardan por unidad como versiones independientes en la biblioteca JSON/SQLite. Límite inicial: 512 KiB/documento, 30 versiones/unidad y 28 MiB para la biblioteca al guardar un documento. La exportación JSON individual es interoperable. No se renderizan aún PDF, DOCX ni imágenes; la vista previa es estructural y el contenido importado se trata como texto, no código. Véase [contrato editorial](docs/editorial-v1.md) y [ejemplo](examples/manual.json).

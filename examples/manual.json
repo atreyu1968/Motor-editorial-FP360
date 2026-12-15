@@ -1,0 +1,50 @@
+{
+  "schema": "fp360.editorial.v1",
+  "type": "manual",
+  "audience": "alumnado",
+  "module": "Módulo de ejemplo",
+  "unit": "Unidad de ejemplo",
+  "title": "Manual de ejemplo (borrador)",
+  "criteria": [],
+  "sections": [
+    {
+      "title": "Introducción",
+      "criteria": [],
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "text": "Este documento ficticio demuestra el formato, sin atribuir criterios oficiales."
+        },
+        {
+          "kind": "callout",
+          "title": "Recuerda",
+          "text": "Contrasta las fuentes con el currículo antes de publicar."
+        },
+        {
+          "kind": "list",
+          "items": [
+            "Identifica los recursos.",
+            "Comprueba las fuentes."
+          ]
+        },
+        {
+          "kind": "table",
+          "headers": [
+            "Recurso",
+            "Estado"
+          ],
+          "rows": [
+            [
+              "Manual",
+              "Borrador"
+            ],
+            [
+              "Guía",
+              "Pendiente"
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

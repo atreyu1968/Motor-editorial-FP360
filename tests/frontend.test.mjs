@@ -8,7 +8,7 @@ test('JavaScript compila',()=>{new vm.Script(script)});
 test('Motor de composición y aislamiento',()=>{
  const cut=script.indexOf('for(const f of [...mFields,...uFields]){$(f).addEventListener');
  assert.ok(cut>0);
- const c=vm.createContext({window:{},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
+ const c=vm.createContext({TextEncoder,window:{},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
  vm.runInContext(script.slice(0,cut),c);
  const run=s=>vm.runInContext(s,c);
  assert.equal(run("provider()"),"ChatGPT");
@@ -29,11 +29,48 @@ test('Motor de composición y aislamiento',()=>{
 
 test('Inventario activo y revocación de aprobación',()=>{
  const cut=script.indexOf('for(const f of [...mFields,...uFields]){$(f).addEventListener');
- const c=vm.createContext({window:{},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
+ const c=vm.createContext({TextEncoder,window:{},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
  vm.runInContext(script.slice(0,cut),c);const run=s=>vm.runInContext(s,c);
  run("M().approved=true; const a={role:'cover',name:'portada.png',version:2,sha256:'abc',active:true}; const old={...a,name:'antigua.png',active:false};");
  assert.ok(run("acceptAssetInventory(M(),[a,old])"));assert.equal(run("M().approved"),false);
  assert.ok(run("promptFor('manual').includes('portada.png')"));assert.ok(!run("promptFor('manual').includes('antigua.png')"));
  run("M().approved=true");assert.equal(run("acceptAssetInventory(M(),[a,old])"),false);assert.equal(run("M().approved"),true);
  run("state=normalize(JSON.parse(JSON.stringify(state)))");assert.ok(run("M().assetInventory.includes('portada.png')"));
+});
+
+const editorialVM=()=>{
+ const cut=script.indexOf('for(const f of [...mFields,...uFields]){$(f).addEventListener');
+ const c=vm.createContext({TextEncoder,window:{},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
+ vm.runInContext(script.slice(0,cut),c);return (s)=>vm.runInContext(s,c);
+};
+const fixture={schema:'fp360.editorial.v1',type:'manual',audience:'alumnado',module:'Módulo A',unit:'UT1',title:'Manual de prueba',criteria:[{id:'RA1.a',text:'Identificar recursos.'}],sections:[{title:'Introducción',criteria:['RA1.a'],blocks:[{kind:'paragraph',text:'Texto'},{kind:'list',items:['Uno']},{kind:'table',headers:['A','B'],rows:[['1','2']]},{kind:'callout',title:'Atención',text:'Ejemplo'},{kind:'image',asset:'portada.png',alt:'Portada del módulo',caption:''}]}]};
+test('Contrato editorial: todos los tipos de bloque y JSON delimitado',()=>{
+ const run=editorialVM();run('const sample='+JSON.stringify(fixture));
+ assert.equal(run('validateEditorial(sample).title'),'Manual de prueba');
+ const fenced='\x60\x60\x60json\n'+JSON.stringify(fixture)+'\n\x60\x60\x60';
+ assert.equal(run('parseEditorial('+JSON.stringify(fenced)+').sections.length'),1);
+});
+test('Rechaza forma, destinatario, referencias y dimensiones de tabla inválidas',()=>{
+ const run=editorialVM();
+ const cases=[
+ {...fixture,schema:'otro'}, {...fixture,audience:'profesorado'}, {...fixture,extra:true},
+ {...fixture,criteria:[...fixture.criteria,...fixture.criteria]},
+ {...fixture,sections:[{...fixture.sections[0],criteria:['desconocido']}]},
+ {...fixture,sections:[{...fixture.sections[0],blocks:[{kind:'table',headers:['A','B'],rows:[['1']]}]}]},
+ {...fixture,sections:[{...fixture.sections[0],blocks:[{kind:'image',asset:'../archivo.png',alt:'A',caption:''}]}]},
+ {...fixture,sections:[{...fixture.sections[0],blocks:[{kind:'html',text:'<script>'}]}]},
+ {...fixture,sections:[{...fixture.sections[0],blocks:[{kind:'paragraph',text:'x'.repeat(12001)}]}]}
+ ];
+ for(const item of cases)assert.throws(()=>run('validateEditorial('+JSON.stringify(item)+')'));
+});
+test('Aislamiento y restauración de documentos por unidad y avisos curriculares',()=>{
+ const run=editorialVM();run('const sample='+JSON.stringify(fixture));
+ run("M().module='Módulo A'; U().unit='UT1'; U().ce='Identificar recursos.'; U().editorialDocs.push({id:'doc-1',created:'2026-01-01T00:00:00Z',doc:sample})");
+ assert.equal(run('edMatches(sample,M(),U())'),true);
+ assert.ok(run("edWarnings(sample,M(),U()).some(x=>x.includes('Original gráfico'))"));
+ assert.ok(run("editorialContract('manual').includes('fp360.editorial.v1')"));
+ run("const oldUnit=U().id; const another=makeUnit({unit:'UT2'}); M().units.push(another); state.uid=another.id");
+ assert.equal(run('U().editorialDocs.length'),0);assert.equal(run('edMatches(sample,M(),U())'),false);
+ run("state.uid=oldUnit;state=normalize(JSON.parse(JSON.stringify(state)))");
+ assert.equal(run('U().editorialDocs.length'),1);assert.equal(run('U().editorialDocs[0].doc.title'),'Manual de prueba');
 });
