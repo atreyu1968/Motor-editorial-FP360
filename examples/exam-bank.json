@@ -1,0 +1,137 @@
+{
+  "schema": "fp360.exam.bank.v1",
+  "module": "Módulo ficticio",
+  "unit": "Unidad ficticia",
+  "title": "Banco de demostración",
+  "policy": {
+    "attempts": 3,
+    "minutes": 60,
+    "penalty": 0.25,
+    "passPercent": 70,
+    "noRepeat": true
+  },
+  "criteria": [
+    {
+      "ra": "RA1",
+      "id": "RA1.a",
+      "text": "Criterio ficticio A.",
+      "perAttempt": 2
+    },
+    {
+      "ra": "RA1",
+      "id": "RA1.b",
+      "text": "Criterio ficticio B.",
+      "perAttempt": 1
+    }
+  ],
+  "questions": [
+    {
+      "id": "q1",
+      "ce": "RA1.a",
+      "prompt": "Calcula 2 + 3.",
+      "options": [
+        "4",
+        "5",
+        "6",
+        "7"
+      ],
+      "correct": 1
+    },
+    {
+      "id": "q2",
+      "ce": "RA1.a",
+      "prompt": "Calcula 3 + 3.",
+      "options": [
+        "5",
+        "6",
+        "7",
+        "8"
+      ],
+      "correct": 1
+    },
+    {
+      "id": "q3",
+      "ce": "RA1.a",
+      "prompt": "Calcula 4 + 3.",
+      "options": [
+        "6",
+        "7",
+        "8",
+        "9"
+      ],
+      "correct": 1
+    },
+    {
+      "id": "q4",
+      "ce": "RA1.a",
+      "prompt": "Calcula 5 + 3.",
+      "options": [
+        "7",
+        "8",
+        "9",
+        "10"
+      ],
+      "correct": 1
+    },
+    {
+      "id": "q5",
+      "ce": "RA1.a",
+      "prompt": "Calcula 6 + 3.",
+      "options": [
+        "8",
+        "9",
+        "10",
+        "11"
+      ],
+      "correct": 1
+    },
+    {
+      "id": "q6",
+      "ce": "RA1.a",
+      "prompt": "Calcula 7 + 3.",
+      "options": [
+        "9",
+        "10",
+        "11",
+        "12"
+      ],
+      "correct": 1
+    },
+    {
+      "id": "q7",
+      "ce": "RA1.b",
+      "prompt": "Calcula 8 + 3.",
+      "options": [
+        "10",
+        "11",
+        "12",
+        "13"
+      ],
+      "correct": 1
+    },
+    {
+      "id": "q8",
+      "ce": "RA1.b",
+      "prompt": "Calcula 9 + 3.",
+      "options": [
+        "11",
+        "12",
+        "13",
+        "14"
+      ],
+      "correct": 1
+    },
+    {
+      "id": "q9",
+      "ce": "RA1.b",
+      "prompt": "Calcula 10 + 3.",
+      "options": [
+        "12",
+        "13",
+        "14",
+        "15"
+      ],
+      "correct": 1
+    }
+  ]
+}

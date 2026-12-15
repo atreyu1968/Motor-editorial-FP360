@@ -267,9 +267,24 @@ async fn export_portfolio(name:String,content:String,kind:String)->R<bool>{
     std::io::Write::write_all(&mut tmp,content.as_bytes()).map_err(err)?;
     tmp.as_file().sync_all().map_err(err)?;tmp.persist_noclobber(path).map_err(err)?;Ok(true)
 }
+#[tauri::command]
+async fn export_exam(name:String,content:String,kind:String)->R<bool>{
+    if content.len()>32*1024*1024{return Err("Archivo demasiado grande.".into());}
+    let ext=match kind.as_str(){
+        "html" if name.starts_with("FP360_examen_exam-")&&name.ends_with(".html")&&name.len()<=120&&name.chars().all(|c|c.is_ascii_alphanumeric()||matches!(c,'_'|'-'|'.'))&&content.starts_with("<!doctype html>")=>"html",
+        "master" if name=="FP360_banco_RESERVADO.json"=>{let _:serde_json::Value=serde_json::from_str(&content).map_err(err)?;"json"},
+        "report" if name=="FP360_examen_informe_RESERVADO.json"=>{let _:serde_json::Value=serde_json::from_str(&content).map_err(err)?;"json"},
+        _=>return Err("Exportación no admitida.".into())
+    };
+    let Some(file)=rfd::AsyncFileDialog::new().set_file_name(&name).add_filter("FP360",&[ext]).save_file().await else{return Ok(false)};
+    let path=file.path();if path.exists(){return Err("Elige otro nombre: no se sobrescriben archivos.".into());}
+    let mut tmp=tempfile::NamedTempFile::new_in(path.parent().ok_or("Carpeta no válida.")?).map_err(err)?;
+    std::io::Write::write_all(&mut tmp,content.as_bytes()).map_err(err)?;
+    tmp.as_file().sync_all().map_err(err)?;tmp.persist_noclobber(path).map_err(err)?;Ok(true)
+}
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![load_library,save_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio])
+        .invoke_handler(tauri::generate_handler![load_library,save_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam])
         .run(tauri::generate_context!())
         .expect("Error al iniciar Motor Editorial FP360");
 }
