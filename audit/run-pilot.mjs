@@ -22,7 +22,7 @@ const browser=await chromium.launch({headless:true});
 const checks=[],errors=[];
 try{
  const page=await browser.newPage({acceptDownloads:true});
- page.on('pageerror',e=>errors.push(e.message));
+ page.on('pageerror',e=>{errors.push(e.message);console.error('Error de interfaz:',e.message)});
  await page.goto('http://127.0.0.1:'+server.address().port+'/');
  await page.waitForFunction(()=>typeof validateEditorial==='function'&&window.FP360PRODUCTION&&window.FP360REVIEW);
  assert.equal(await page.locator('#prodRows').count(),1);
@@ -31,6 +31,7 @@ try{
 
  await page.setViewportSize({width:1366,height:850});
  const nav=page.locator('#workspaceNav');
+ await page.waitForFunction(()=>window.document.getElementById('workspaceNav')||false,{},{timeout:10000}).catch(e=>{throw Error('No se inició el escritorio: '+errors.join(' | ')+'; '+e.message)});
  await nav.waitFor({state:'visible'});
  assert.equal(await nav.locator('button[data-view]').count(),17);
  assert.equal(await page.locator('[data-workspace]:visible').count(),1);
