@@ -29,3 +29,5 @@ frontend/production-engine.js
 frontend/review-engine.js
 
 audit-output/
+
+visual-output/

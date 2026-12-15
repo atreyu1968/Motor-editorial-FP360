@@ -50,10 +50,11 @@ try{
    const p=PF.assess(portfolio,version,evidence,{p4:{points:i===3?0:i===2?3:5,comment:'Valoración ficticia'}});
    book=G.appendRecord(book,G.recordFromReport(p,m,'p'+i,evidence.updated));
    if(i!==4){
-    const a=E.assignExam(bank,'bank1',student,1,''),delivery={...evidence,version:a.version,answers:a.questions.map(q=>({id:q.id,value:i===3?(q.correct+1)%q.options.length:q.correct}))};
+    const a=E.assignExam(bank,'bank1',student,1,''),delivery={...evidence,version:a.version,answers:a.questions.map(q=>({id:q.id,value:(i===3||(i===2&&q.ce==='PILOTO-CE2'))?(q.correct+1)%q.options.length:q.correct}))};
     const er=E.gradeExam(bank,'bank1',student,1,'',delivery);
     book=G.appendRecord(book,G.recordFromReport(er,m,'e'+i,evidence.updated));
     if(i===2){
+     const before=G.evaluate(book,student);A(before.passed===false&&before.passedCE===1,'La recuperación debe partir de un CE no superado.');
      const b=E.assignExam(bank,'bank1',student,2,'PILOTO-CE2'),recovery={...evidence,version:b.version,answers:b.questions.map(q=>({id:q.id,value:q.correct}))};
      const er2=E.gradeExam(bank,'bank1',student,2,'PILOTO-CE2',recovery);book=G.appendRecord(book,G.recordFromReport(er2,m,'r'+i,evidence.updated));
     }
@@ -75,7 +76,7 @@ try{
   }
   if(audience==='alumnado'){
    assert.ok(!Object.keys(z.files).some(n=>/RESERVADO|solucionario|banco/i.test(n)));
-   const pf=await z.file('portfolio/portafolio.html').async('string');assert.ok(!pf.includes('SOLUCION_RESERVADA_PILOTO'));assert.ok(!pf.includes('"correct":'));
+   const pf=await z.file('portfolio/portafolio.html').async('string');assert.ok(!pf.includes('SOLUCION_RESERVADA_PILOTO'));assert.ok(!pf.includes('1.284 euros'));assert.ok(!pf.includes('84 euros'));assert.ok(!pf.includes('"correct":'));
    const inf=await JSZip.loadAsync(await z.file('infographic/infografias.zip').async('nodebuffer'));
    const png=await inf.file('PNG/infografia_001.png').async('nodebuffer');assert.equal(png.readUInt32BE(16),1920);assert.equal(png.readUInt32BE(20),1080);
    assert.ok(inf.file('SVG/infografia_001.svg'));assert.ok(inf.file('Coleccion_REVISION.pdf'));
