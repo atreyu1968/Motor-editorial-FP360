@@ -1,5 +1,5 @@
 # Motor Editorial FP360 · Guía rápida del profesorado
-**Alfa 0.27.0 — uso piloto, no distribución general**
+**Alfa 0.27.1 — uso piloto, no distribución general**
 
 ## 1. Proyecto
 Crea módulo y unidad. Introduce código, fuentes, contenidos y supuesto profesional común. En Unidad didáctica confirma una ficha de RA/CE literales: contrasta los textos con la norma aplicable y la programación aprobada. Selecciona los recursos necesarios. En Identidad y originales importa portadas, cabeceras, pies, originales panorámicos y guía; revisa y aprueba. Conserva los archivos originales.
@@ -17,4 +17,4 @@ Configura el plan a partir de las fichas y de la programación aprobada. Verific
 En Producción integral confirma el contexto y cada versión. Define reglas de coherencia por material, por ejemplo, manual | contiene | Fecha | 10/03/2026. Corrige errores y revisa avisos. Exporta por separado los ZIP de alumnado y profesorado. No compartas los maestros o informes reservados. Revisa visualmente todas las páginas y prueba cada recurso en el LMS antes de publicarlo.
 
 ## 6. Copias y límites
-Realiza copias SQLite completas y protege los datos de evaluación. Guarda aparte los archivos exportados y entregas. No utilices claves ni datos reales en un piloto de IA sin autorización. La versión es una candidata alfa: no se ha validado en un aula real, ni se ha probado WebView2 nativo o Moodle con datos reales. Las incidencias deben reproducirse con datos ficticios.
+Realiza copias SQLite completas y protege los datos de evaluación. Guarda aparte los archivos exportados y entregas. No utilices claves ni datos reales en un piloto de IA sin autorización. La versión es una candidata alfa: no se ha validado en un aula real, ni se ha realizado una prueba de uso humano en WebView2 o Moodle con datos reales. Las incidencias deben reproducirse con datos ficticios.

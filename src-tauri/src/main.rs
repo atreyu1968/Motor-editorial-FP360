@@ -309,18 +309,63 @@ async fn export_production(payload:String,audience:String)->R<bool>{
     std::io::Write::write_all(&mut tmp,&bytes).map_err(err)?;
     tmp.as_file().sync_all().map_err(err)?;tmp.persist_noclobber(path).map_err(err)?;Ok(true)
 }
+// Deliberately unavailable during ordinary use. This only acknowledges a
+// synthetic, hosted-CI fixture, and writes a report to a fixed runner path.
+struct NativeSmoke(bool);
+fn ci_smoke_enabled()->bool{
+    std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")
+        && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")
+        && std::env::args().skip(1).any(|s|s=="--fp360-native-smoke")
+}
+#[tauri::command]
+fn native_smoke_enabled(state:tauri::State<'_,NativeSmoke>)->bool{state.0}
+#[tauri::command]
+fn native_smoke_finish(app:tauri::AppHandle,state:tauri::State<'_,NativeSmoke>,ok:bool,detail:String)->R<()>{
+    if !state.0||!ci_smoke_enabled(){return Err("Modo de auditoría no habilitado.".into())}
+    let root=std::env::var_os("RUNNER_TEMP").ok_or("RUNNER_TEMP no disponible.")?;
+    let target=std::path::PathBuf::from(root).join("fp360-install-smoke").join("native.json");
+    if target.exists(){return Err("Informe ya existente.".into())}
+    let verify=||->R<()>{
+        if !ok{return Err(detail.chars().take(500).collect())}
+        let c=connect(&app)?;
+        let raw=load(&c)?.ok_or("Biblioteca ausente.")?;
+        let v:serde_json::Value=serde_json::from_str(&raw).map_err(err)?;
+        let modules=v["modules"].as_array().ok_or("Módulos inválidos.")?;
+        if modules.len()!=1||modules[0]["id"]!="fixture-m"||modules[0]["module"]!="FICTICIO"||
+           modules[0]["units"].as_array().map(|a|a.len())!=Some(1)||
+           modules[0]["units"][0]["id"]!="fixture-u"||modules[0]["units"][0]["contents"]!="FP360_SMOKE_PERSISTED"{
+            return Err("No se conservó ni guardó la biblioteca sintética.".into())
+        }
+        let a=assets(&c,"fixture-m")?;
+        if a.len()!=1||a[0].name!="fixture.txt"||!a[0].active||original(&c,"fixture-m",a[0].id)?.1!=b"synthetic asset"{
+            return Err("El original sintético no coincide.".into())
+        }
+        let check:String=c.query_row("PRAGMA integrity_check",[],|r|r.get(0)).map_err(err)?;
+        if check!="ok"{return Err("SQLite no íntegra.".into())}
+        Ok(())
+    };
+    let result=verify();
+    let report=serde_json::json!({"status":if result.is_ok(){"PASS"}else{"FAIL"},"version":env!("CARGO_PKG_VERSION"),"checks":["WebView2","Navegación","IPC","SQLite","Original sintético"],"error":result.as_ref().err()});
+    use std::io::Write;
+    let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(target).map_err(err)?;
+    f.write_all(report.to_string().as_bytes()).map_err(err)?;f.sync_all().map_err(err)?;
+    app.exit(if result.is_ok(){0}else{1});
+    Ok(())
+}
+
 mod api;
 mod restore;
 fn main() {
     tauri::Builder::default()
         .manage(restore::RestoreState::default())
+        .manage(NativeSmoke(ci_smoke_enabled()))
         .setup(|app| {
             let dir=app.path().app_data_dir()?;std::fs::create_dir_all(&dir)?;
             let lock=std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dir.join("fp360.instance.lock"))?;
             fs2::FileExt::try_lock_exclusive(&lock).map_err(|_|std::io::Error::new(std::io::ErrorKind::AlreadyExists,"Motor Editorial FP360 ya está abierto. Cierra la otra instancia."))?;
             app.manage(lock);Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_library,save_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook,export_production,api::api_generate,restore::inspect_restore,restore::apply_restore,restore::cancel_restore])
+        .invoke_handler(tauri::generate_handler![load_library,save_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook,export_production,api::api_generate,restore::inspect_restore,restore::apply_restore,restore::cancel_restore,native_smoke_enabled,native_smoke_finish])
         .run(tauri::generate_context!())
         .expect("Error al iniciar Motor Editorial FP360");
 }

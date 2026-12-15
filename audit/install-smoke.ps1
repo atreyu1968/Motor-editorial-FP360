@@ -20,7 +20,7 @@ function Hash($file) { return (Get-FileHash -LiteralPath $file -Algorithm SHA256
 $old=OneFile $Previous '*-setup.exe'
 $new=OneFile $Current '*-setup.exe'
 $msi=OneFile $Current '*.msi'
-$exe=OneFile $Current 'motor-editorial-fp360.exe'
+$exe=(Resolve-Path (Join-Path $Current 'motor-editorial-fp360.exe')).Path
 $folder=Join-Path $env:RUNNER_TEMP 'fp360-install-smoke'
 $install=Join-Path $folder 'installed'
 $extract=Join-Path $folder 'msi'
@@ -61,9 +61,22 @@ $msiExit=Invoke-Checked 'msiexec.exe' "/a `"$msi`" /qn TARGETDIR=`"$extract`" /l
 $msiApp=OneFile $extract 'motor-editorial-fp360.exe'
 if ((Hash $msiApp) -ne $expected) { throw 'Extracted MSI executable does not match the build.' }
 $report=[ordered]@{
- status='PASS'; previous='0.25.0'; current='0.27.0'; nsis_previous_exit=$oldExit;nsis_upgrade_exit=$newExit;msi_extract_exit=$msiExit;
+ status='PASS'; previous='0.25.0'; current='0.27.1'; nsis_previous_exit=$oldExit;nsis_upgrade_exit=$newExit;msi_extract_exit=$msiExit;
  executable_sha256=$expected;sqlite_before=$before;sqlite_after=(Hash $db);
- limitations=@('Synthetic SQLite fixture; application not launched.','MSI administrative extraction, not interactive installation.','No production data, no digital signature certification.')
+ limitations=@('Synthetic SQLite fixture; native WebView2 smoke, not an interactive human test.','MSI administrative extraction, not interactive installation.','No production data, no digital signature certification.')
 }
+
+# Test the installed WebView2 application with the same synthetic database.
+$proc=Start-Process -FilePath $newApp -ArgumentList '--fp360-native-smoke' -PassThru
+if (-not $proc.WaitForExit(90000)) {
+ Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+ throw 'Native app failed to finish the WebView2 smoke test within 90 seconds.'
+}
+$nativeFile=Join-Path $folder 'native.json'
+if (Test-Path $nativeFile) { Copy-Item -LiteralPath $nativeFile -Destination (Join-Path $Output 'webview2.json') }
+if ($proc.ExitCode -ne 0 -or -not (Test-Path $nativeFile)) { throw "Native test failed: $($proc.ExitCode)" }
+$nativeReport=Get-Content -LiteralPath $nativeFile -Raw | ConvertFrom-Json
+if ($nativeReport.status -ne 'PASS' -or $nativeReport.version -ne '0.27.1') { throw 'Native audit not passed.' }
+$report.native='PASS'
 $report | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Output 'instalacion.json') -Encoding utf8
 Write-Host 'Installer and upgrade smoke checks passed.'
