@@ -75,7 +75,7 @@ export async function generateDocx(doc,config={},images={},options={}){
  let body=pXml('', '<w:spacing w:before="0" w:after="0" w:line="'+tw(70)+'" w:lineRule="exact"/>');
  body+=p(flat(doc.title),{size:24,bold:true,color:'FFFFFF',shade:'103B62',keep:true});
  body+=p(flat(doc.module)+' · '+flat(doc.unit),{size:12,color:'FFFFFF',shade:'103B62',keep:true});
- body+=p((draft?'BORRADOR PARA REVISIÓN · ':'REVISIÓN DOCENTE PENDIENTE · ')+label,{size:11,bold:true,color:'FFFFFF',shade:'103B62'});
+ body+=p((draft?'BORRADOR PARA REVISIÓN · ':options.reviewedProgramming?'REVISADA POR DOCENTE · ':'REVISIÓN DOCENTE PENDIENTE · ')+label,{size:11,bold:true,color:'FFFFFF',shade:'103B62'});
  let first=true;
  for(const s of doc.sections){
   body+=p(s.title,{style:'Heading1',page:first});first=false;
