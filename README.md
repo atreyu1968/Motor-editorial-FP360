@@ -1,4 +1,4 @@
-# Motor Editorial FP360 · 0.11.0 alfa
+# Motor Editorial FP360 · 0.27.2 alfa
 
 Compositor de prompts para Formación Profesional, cualquier familia, módulo y unidad. Parte del HTML universal desarrollado para el curso de IA docente.
 
@@ -154,3 +154,17 @@ La candidata añade una prueba de arranque del ejecutable instalado por NSIS en 
 ## Alfa 0.27.2 — corrección de la prueba de integridad de instaladores
 
 Las ejecuciones 0.27.0 y 0.27.1 superaron JavaScript, Chromium, Rust y compilación, pero se detuvieron al comparar el binario instalado NSIS con el binario original sin parchear. El registro confirma que Tauri modifica el marcador de tipo de paquete. Según el código oficial de tauri-bundler (bundle.rs), sustituye la primera aparición de __TAURI_BUNDLE_TYPE_VAR_UNK por el marcador NSS o MSI y restaura el binario original después de empaquetar. El auditor calcula SHA-256 de los bytes exactos esperados para cada tipo, rechaza la ausencia del marcador o un binario no PE, y no permite discrepancias adicionales. Registra huellas esperadas y observadas por separado y añade pruebas Python de transformación y rechazo. El ensamblado candidato exige coincidencia por formato y ejecución nativa PASS. La corrección no cambia funcionalidad ni sustituye la validación real de actualización; queda pendiente de la nueva ejecución CI. No se desactiva el parcheo de Tauri.
+
+
+## Auditoría local de bibliotecas completas
+
+La herramienta de diagnóstico `audit/library-preflight.mjs` permite revisar un JSON exportado de la biblioteca completa mediante los mismos validadores de producción y evaluación de la aplicación, en Chromium local. No importa ni modifica la biblioteca, no establece aprobaciones, no genera documentos y no contacta con proveedores de IA. Mantén los JSON reales fuera del repositorio.
+
+```powershell
+npm install
+npm run build:editorial
+npx playwright install chromium
+node audit/library-preflight.mjs "C:\\FP360\\biblioteca.json"
+```
+
+El informe JSON se emite por salida estándar; registra SHA-256 del archivo, módulos, unidades, tareas, versiones, incidencias de coherencia y bloqueos. Salidas: 0 (PASS, todas las tareas revisadas), 1 (FAIL, errores o datos no válidos), 2 (BLOCKED, pendientes de aprobación), 64 (uso incorrecto). El resultado no certifica el currículo ni la calidad editorial; no examina los originales binarios, no renderiza documentos y no sustituye la revisión docente, Windows o Moodle. `node audit/test-library-preflight.mjs` prueba dos estados con datos sintéticos y comprueba que el fichero original no se modifica; se incorpora a Windows CI. No subas el informe de una biblioteca real a Actions ni a un repositorio público.
