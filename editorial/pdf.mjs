@@ -120,7 +120,7 @@ export function generatePdf(doc,config={},images={},options={}){
  p.setFillColor(navy);p.rect(15,coverY,W-30,coverHeight,'F');
  drawLines(titleLines,20,coverY+5,23,true,'#ffffff');
  drawLines(meta,20,coverY+7+titleLines.length*lineHeight(23),12,false,'#ffffff');
- size(10,true);p.setTextColor('#ffffff');p.text((draft?'BORRADOR PARA REVISIÓN | ':'')+(doc.audience==='profesorado'?'PROFESORADO':'ALUMNADO'),20,H-26);
+ size(10,true);p.setTextColor('#ffffff');p.text((draft?'BORRADOR PARA REVISIÓN | ':options.reviewedProgramming?'REVISADA POR DOCENTE | ':'')+(doc.audience==='profesorado'?'PROFESORADO':'ALUMNADO'),20,H-26);
  newPage();
  for(const s of doc.sections){
   const hh=lines(s.title,l.width,l.font+3,true).length*lineHeight(l.font+3);
@@ -145,6 +145,6 @@ export function generatePdf(doc,config={},images={},options={}){
   }
   y=Math.min(bottom,y+3);
  }
- p.setProperties({title:text(doc.title),subject:text(doc.module+' | '+doc.unit),creator:'Motor Editorial FP360',keywords:draft?'BORRADOR':'REVISIÓN DOCENTE PENDIENTE'});
+ p.setProperties({title:text(doc.title),subject:text(doc.module+' | '+doc.unit),creator:'Motor Editorial FP360',keywords:draft?'BORRADOR':options.reviewedProgramming?'REVISADA POR DOCENTE':'REVISIÓN DOCENTE PENDIENTE'});
  return {bytes:p.output('arraybuffer'),pages:p.getNumberOfPages(),audit,layout:{...l,top,bottom}};
 }
