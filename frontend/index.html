@@ -268,7 +268,7 @@ async function assetOperation(id,action){
 }
 $('addAsset').onclick=()=>{const id=M().id,role=$('assetRole').value;assetOperation(id,async()=>{const r=await native('import_asset',{moduleId:id,role});notice(r===null?'Importación cancelada.':r?'Original incorporado; revisa y aprueba el inventario.':'El original activo ya existe; no se duplicó.')})};
 $('refreshAssets').onclick=()=>refreshAssetList();
-$('backupDatabase').onclick=async()=>{if(!native||!nativeReady)return;if(editingDirty){notice('Guarda la edición antes de crear la copia.',true);return;}try{await writeQueue;const ok=await native('backup_database');notice(ok?'Copia SQLite completa guardada. Conserva el archivo en lugar seguro.':'Copia cancelada.')}catch(e){notice('No se pudo crear la copia: '+String(e),true)}};
+$('backupDatabase').onclick=async()=>{if(!native||!nativeReady||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy||aiBusy||prodBusy||rvBusy)return;if(editingDirty||curriculumDirty||coherenceDirty||edDrafts.size||prDrafts.size||pfDrafts.size||exDrafts.size||gbDrafts.size){notice('Guarda los borradores antes de crear la copia.',true);return;}if(!confirm('La copia completa incluye proyectos, originales y registros de evaluación, pero no claves API. El archivo SQLite no tiene cifrado propio: consérvalo en almacenamiento seguro. ¿Continuar?'))return;restoreBusy=true;document.body.inert=true;try{await writeQueue;if(saveFailed)throw Error('No se ha confirmado el último guardado.');const ok=await native('backup_database');notice(ok?'Copia SQLite completa guardada. Conserva el archivo en lugar seguro.':'Copia cancelada.')}catch(e){notice('No se pudo crear la copia: '+String(e),true)}finally{restoreBusy=false;document.body.inert=false}};
 
 const edDrafts=new Map();
 function edStatus(message,bad=false){$('edStatus').textContent=message;$('edStatus').classList.toggle('warn',bad)}
@@ -606,7 +606,7 @@ $('aiSend').onclick=async()=>{
  if(!native)throw Error('Conexión API disponible únicamente en la aplicación Windows.');
  const provider=$('aiProvider').value,model=$('aiModel').value.trim(),prompt=$('aiPrompt').value,apiKey=$('aiKey').value.trim(),maxTokens=Number($('aiMax').value),type=$('aiType').value;
  if(!$('aiConsent').checked)throw Error('Confirma el envío y revisa el contenido.');
- if(!model||!prompt.trim()||(!apiKey&&!await hasProtectedProfile(provider,model)))throw Error('Completa modelo, prompt y credencial guardada o temporal.');
+ if(!model||!prompt.trim()||(!apiKey&&!hasProtectedProfile(provider,model)))throw Error('Completa modelo, prompt y credencial guardada o temporal.');
  if(guidedJob&&(guidedJob.context!==aiContext()||guidedJob.task.kind!==type))throw Error('Petición guiada desactualizada: prepara nuevamente el material.');
  if(batchJob&&(type!=='free'||batchJob.context!==aiContext()||U().batch?.id!==batchJob.session||U().batch?.items.length!==batchJob.offset))throw Error('Lote desactualizado.');
  if(!Number.isInteger(maxTokens)||maxTokens<256||maxTokens>32768)throw Error('Límite de salida inválido.');
@@ -953,7 +953,7 @@ $('rvSend').onclick=async()=>{
  try{
   if(!native)throw Error('API disponible en Windows. Usa el modo manual.');
   const a=rvAuthorized(),key=$('rvKey').value.trim(),session=rvCurrent(),batch=rvBatch,prepared=rvPrepared,seq=rvSeq;
-  if(a.provider==='Otro'||(!key&&!await hasProtectedProfile(a.provider,a.model)))throw Error('Selecciona un perfil API guardado o introduce clave temporal.');
+  if(a.provider==='Otro'||(!key&&!hasProtectedProfile(a.provider,a.model)))throw Error('Selecciona un perfil API guardado o introduce clave temporal.');
   if(!confirm('¿Enviar exclusivamente esta petición revisada a '+a.provider+' / '+a.model+'? Puede generar cargos.'))return;
   rvBusy=true;$('rvSend').disabled=true;$('rvKey').value='';$('rvConsent').checked=false;rvClearProposal();$('rvOutput').value='';rvStatus('Petición en curso, sin reintentos.');
   const r=await trackedApiGenerate({provider:a.provider,model:a.model,prompt:a.prompt,apiKey:key,maxTokens:8192},'review');
@@ -1681,7 +1681,7 @@ function makeAutomaticPanel(){
    if(snapshotPlan.gradeBook.plan)gb().validatePlanForModule(snapshotPlan.gradeBook.plan,m);
    const plan=prod().planModuleProduction(snapshotPlan,preflight,settings.batchSize);
    if(plan.totals.estimatedRequests>limit)throw Error('Previsión de '+plan.totals.estimatedRequests+' peticiones superior al máximo de esta sesión. Ajusta el límite antes de iniciar.');
-   if((plan.totals.estimatedRequests||plan.totals.unestimated)&&(!args.model||(!args.apiKey&&!await hasProtectedProfile(args.provider,args.model))))throw Error('Hay recursos pendientes: configura un perfil API o introduce clave temporal.');
+   if((plan.totals.estimatedRequests||plan.totals.unestimated)&&(!args.model||(!args.apiKey&&!hasProtectedProfile(args.provider,args.model))))throw Error('Hay recursos pendientes: configura un perfil API o introduce clave temporal.');
    if(!confirm(plan.totals.estimatedRequests||plan.totals.unestimated?'Autorizar hasta '+limit+' peticiones a '+args.provider+' / '+args.model+' para '+m.units.length+' unidades. Previsión inicial '+plan.totals.estimatedRequests+'. Se aplican límites locales del módulo. El coste real puede variar; no se distribuye automáticamente. ¿Comenzar?':'Todos los maestros pueden recuperarse localmente. Componer ZIP de revisión sin llamar a la IA. ¿Continuar?')){tell('Producción cancelada.');return;}
    const context=()=>M()===m&&U().id===unitId&&edKey()===activeKey;
    if(proposed){
@@ -1711,10 +1711,7 @@ function makeAutomaticPanel(){
  };
  return panel;
 }
-async function hasProtectedProfile(provider,model){
- if(!native)return false;
- const profiles=await native('credential_status');return profiles.some(p=>p.configured&&p.provider===provider&&p.model===model);
-}
+function hasProtectedProfile(provider,model){return !!native&&credentialProfiles.some(p=>p.configured&&p.provider===provider&&p.model===model);}
 let credentialProfiles=[];
 async function refreshCredentialStatus(useDefault=false){
  if(!native||!$('credentialRows'))return;
@@ -1723,7 +1720,7 @@ async function refreshCredentialStatus(useDefault=false){
   for(const p of credentialProfiles)root.append(makeEl('p','muted',p.provider+' · '+(p.configured?'Configurado · '+p.model:p.unavailable?'No accesible con este usuario de Windows':'Sin credencial guardada')));
   if(useDefault){
    const profile=credentialProfiles.find(p=>p.configured&&p.provider===$('aiProvider').value)||credentialProfiles.find(p=>p.configured);
-   if(profile){$('aiProvider').value=profile.provider;$('aiModel').value=profile.model;}
+   if(profile){$('aiProvider').value=profile.provider;$('aiModel').value=profile.model;if(!$('rvModel').value){$('rvProvider').value=profile.provider;$('rvModel').value=profile.model;}}
   }
  }catch(e){$('credentialRows').textContent='No se pudo consultar el almacén protegido.';}
 }
@@ -1757,7 +1754,7 @@ function makeCredentialPanel(){
 async function portableAction(merge){
  if(!native||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy||aiBusy||prodBusy||rvBusy)return;
  if(coherenceDirty||curriculumDirty||editingDirty||edDrafts.size||prDrafts.size||pfDrafts.size||exDrafts.size||gbDrafts.size||rvSession||$('aiPrompt').value||$('aiOutput').value||$('batchResponse').value){notice('Guarda o descarta borradores y cierra sesiones de IA.',true);return;}
- restoreBusy=true;document.body.inert=true;let committed=false;
+ restoreBusy=true;document.body.inert=true;let committed=false,attemptedMerge=false;
  try{
   await writeQueue;if(saveFailed||!nativeReady)throw Error('No se pudo confirmar la biblioteca local.');
   const expected=await native('load_library');
@@ -1771,11 +1768,11 @@ async function portableAction(merge){
   const incoming=normalize(JSON.parse(p.payload)),ids=new Set(state.modules.flatMap(m=>[m.id,...m.units.map(u=>u.id)]));
   if(incoming.modules.some(m=>ids.has(m.id)||m.units.some(u=>ids.has(u.id))))throw Error('Ya existe un módulo o unidad de este archivo. No se sobrescribe.');
   if(!confirm('Incorporar '+p.modules+' módulos, '+p.units+' unidades, '+p.materials+' versiones, '+p.gradeRecords+' registros de evaluación y '+p.assets+' originales. Los proyectos actuales se conservan. Se crea una copia de seguridad previa. ¿Continuar?'))return;
-  nativeReady=false;
+  attemptedMerge=true;nativeReady=false;
   const r=await native('apply_merge',{token:p.token,expected});committed=true;
   state=normalize(JSON.parse(r.payload));nativeReady=true;saveFailed=false;fill();await writeQueue;
   notice('Módulos incorporados. Copia anterior: '+r.previous+(saveFailed?' · Revisa el guardado.':''),saveFailed);
- }catch(e){if(committed){nativeReady=false;notice('Importación aplicada; reinicia FP360 para actualizar la interfaz: '+String(e),true);}else{nativeReady=true;notice(String(e),true);}}
+ }catch(e){if(committed){nativeReady=false;notice('Importación aplicada; reinicia FP360 para actualizar la interfaz: '+String(e),true);}else{if(attemptedMerge){try{const current=await native('load_library');nativeReady=current!==null&&JSON.stringify(normalize(JSON.parse(current)))===JSON.stringify(state)}catch{nativeReady=false}}notice(String(e),true);}}
  finally{try{await native('cancel_restore')}catch{}restoreBusy=false;document.body.inert=false;}
 }
 function mountWorkspace(){
@@ -1884,6 +1881,17 @@ async function runNativeSmoke(){
   if(saveFailed)throw Error('Falló el guardado.');
   const saved=JSON.parse(await native('load_library'));
   if(saved.modules[0].units[0].contents!=='FP360_SMOKE_PERSISTED')throw Error('El cambio no persistió.');
+  const fixtureSecret='FP360-FICTITIOUS-SMOKE-KEY';
+  const before=await native('credential_status');
+  if(before.some(p=>p.configured||p.unavailable))throw Error('El almacén de auditoría no está aislado.');
+  try{
+   await native('credential_save',{provider:'OpenAI',model:'fixture-model',apiKey:fixtureSecret});
+   const statuses=await native('credential_status');
+   if(!statuses.some(p=>p.provider==='OpenAI'&&p.configured&&p.model==='fixture-model')||JSON.stringify(statuses).includes(fixtureSecret))throw Error('Perfil protegido no disponible o secreto expuesto.');
+   await refreshCredentialStatus(true);
+   if($('aiModel').value!=='fixture-model'||$('aiKey').value||$('credentialRows').textContent.includes(fixtureSecret)||(await native('load_library')).includes(fixtureSecret))throw Error('Credencial expuesta o perfil no recuperado.');
+  }finally{await native('credential_delete',{provider:'OpenAI'});await refreshCredentialStatus();}
+  if((await native('credential_status')).some(p=>p.configured))throw Error('No se eliminó la credencial ficticia.');
   await native('native_smoke_finish',{ok:true,detail:''});
  }catch(e){await native('native_smoke_finish',{ok:false,detail:String(e).slice(0,500)})}
 }
