@@ -3,7 +3,7 @@ use serde::{Deserialize,Serialize};
 use std::path::{Path,PathBuf};
 use tauri::Manager;
 type R<T>=Result<T,String>;
-const PROVIDERS:[&str;3]=["OpenAI","Gemini","DeepSeek"];
+const PROVIDERS:[&str;4]=["OpenAI","Gemini","DeepSeek","Anthropic"];
 #[derive(Serialize,Deserialize)]
 struct Profile{model:String,key:String}
 #[derive(Serialize)]
@@ -100,6 +100,7 @@ pub fn credential_delete(app:tauri::AppHandle,provider:String)->R<()>{
   assert!(!raw.windows(key.len()).any(|x|x==key.as_bytes()));
   assert_eq!(read(d.path(),"OpenAI").unwrap().unwrap().key,key);
   assert!(read(d.path(),"Gemini").unwrap().is_none());
+  write(d.path(),"Anthropic",&Profile{model:"claude-fixture".into(),key:"fictional-claude-key".into()}).unwrap();assert_eq!(read(d.path(),"Anthropic").unwrap().unwrap().model,"claude-fixture");
   write(d.path(),"OpenAI",&Profile{model:"fixture2".into(),key:"other".into()}).unwrap();
   assert_eq!(read(d.path(),"OpenAI").unwrap().unwrap().model,"fixture2");
   std::fs::write(path(d.path(),"OpenAI").unwrap(),b"corrupt").unwrap();
