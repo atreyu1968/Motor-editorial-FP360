@@ -271,7 +271,7 @@ export async function inspectModuleProduction(m,validateEditorial){
 export function moduleProductionStamp(reports){
  return JSON.stringify(reports.map(({id,report:r})=>[id,r.base,r.complete,r.audit.errors,r.tasks.map(t=>[t.id,t.stamp,t.approved])]));
 }
-export async function buildModuleZip(reports,audience,generate){
+export async function buildModuleZip(reports,audience,generate,programmingReport=null){
  if(!['alumnado','profesorado'].includes(audience))throw Error('Destinatario inválido');
  if(!Array.isArray(reports)||!reports.length)throw Error('Módulo sin unidades.');
  const seen=new Set(),plans=[];
@@ -294,7 +294,16 @@ export async function buildModuleZip(reports,audience,generate){
   zip.file(file,pack.bytes,{compression:'STORE'});
   units.push({id:x.id,unit:x.unit,file,bytes:pack.bytes.byteLength,sha256,entries:pack.entries});
  }
- zip.file('MANIFIESTO.json',JSON.stringify({schema:'fp360.production.module.v1',audience,units,visualReview:'pendiente',warning:'No distribuir sin revisión visual y didáctica de los materiales finales.'},null,2));
+ let programming=null;
+ if(programmingReport){
+  if(programmingReport.schema!=='fp360.programming.report.v1'||!programmingReport.approved||programmingReport.errors.length)throw Error('Programación no revisada.');
+  if(audience==='profesorado'){
+   const html=programmingHtml(programmingReport),audit=JSON.stringify(programmingReport,null,2);
+   zip.file('PROGRAMACION_REVISADA.html',html);zip.file('AUDITORIA_PROGRAMACION_RESERVADO.json',audit);
+   programming={stamp:programmingReport.stamp,files:['PROGRAMACION_REVISADA.html','AUDITORIA_PROGRAMACION_RESERVADO.json']};
+  }
+ }
+ zip.file('MANIFIESTO.json',JSON.stringify({schema:'fp360.production.module.v1',audience,units,...(programming?{programming}:{}),visualReview:'pendiente',warning:'No distribuir sin revisión visual y didáctica de los materiales finales.'},null,2));
  zip.file('LEEME.txt','Motor Editorial FP360 — MÓDULO COMPLETO — '+audience.toUpperCase()+'\nCada ZIP de unidades contiene sus materiales y manifiesto. Las unidades sin materiales para este destinatario figuran sin archivo. Revisión docente final obligatoria. Los exámenes individuales se generan en su taller. No incluye entregas ni calificaciones.\n');
  const bytes=await zip.generateAsync({type:'arraybuffer',compression:'STORE'});
  if(bytes.byteLength>48*1024*1024)throw Error('ZIP de módulo superior a 48 MiB.');
