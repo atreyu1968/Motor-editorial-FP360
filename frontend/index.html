@@ -72,7 +72,7 @@ const defaultsM={family:'',cycle:'',module:'',code:'',year:'',territory:'Canaria
 const uid=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,9);
 const makeUnit=(x={})=>({...defaultsU,selected:[...defaultsU.selected],marks:[],edits:{},editorialDocs:[],practiceDocs:[],portfolioDocs:[],examDocs:[],curriculum:null,batch:null,auditRules:[],production:{choices:{},reviews:{},contextReview:''},id:uid(),...x});const makeModule=(x={})=>{const m={...defaultsM,id:uid(),units:[makeUnit()],gradeBook:{plan:null,records:[]},apiLedger:{limit:0,budget:0,rates:[],entries:[]},...x};m.edition=window.FP360PRODUCTION.normalizeEdition(x.edition,m.id);return m;};
 function initial(){const m=makeModule();return {version,modules:[m],mid:m.id,uid:m.units[0].id};}
-function normalize(raw){if(!raw||raw.version!==version||!Array.isArray(raw.modules)||!raw.modules.length)throw Error('Formato de biblioteca no compatible');const seen=new Set();let modules=raw.modules.map(o=>{if(!o||!Array.isArray(o.units)||!o.units.length)throw Error('Módulo sin unidades');let m=makeModule();for(const f of mFields){if(f==='approved')m[f]=o[f]===true;else if(typeof o[f]==='string'||typeof o[f]==='number')m[f]=o[f];}m.assetInventory=typeof o.assetInventory==='string'?o.assetInventory:'';if(!['ask','existing','partial','create'].includes(m.identity))m.identity='ask';if(m.identity==='ask')m.approved=false;m.id=String(o.id||uid());if(seen.has(m.id))m.id=uid();seen.add(m.id);m.units=o.units.map(a=>{let u=makeUnit();for(const f of uFields)if(typeof a[f]==='string'||typeof a[f]==='number')u[f]=a[f];if(!['ChatGPT','Gemini','DeepSeek','Claude','Qwen','Kimi'].includes(u.provider))u.provider='ChatGPT';u.id=String(a.id||uid());if(seen.has(u.id))u.id=uid();seen.add(u.id);u.selected=Array.isArray(a.selected)?resources.map(r=>r[0]).filter(k=>a.selected.includes(k)):[...defaultsU.selected];u.marks=Array.isArray(a.marks)?a.marks.filter(x=>typeof x==='string'):[];u.edits={};if(a.edits&&typeof a.edits==='object')for(const [k,v] of Object.entries(a.edits))if(['context','identity','audit','package','scenario',...resources.map(r=>r[0])].includes(k)&&typeof v==='string')u.edits[k]=v;u.current=String(a.current||'context');u.editorialDocs=normalizeEditorialDocs(a.editorialDocs);u.practiceDocs=normalizePracticeDocs(a.practiceDocs);u.portfolioDocs=normalizePortfolioDocs(a.portfolioDocs);u.examDocs=normalizeExamDocs(a.examDocs);u.curriculum=a.curriculum==null?null:window.FP360VISUAL.normalizeCurriculum(a.curriculum);u.batch=a.batch==null?null:window.FP360VISUAL.normalizeBatch(a.batch);u.auditRules=a.auditRules==null?[]:window.FP360PRODUCTION.normalizeAuditRules(a.auditRules);u.production=a.production===undefined?{choices:{},reviews:{},contextReview:''}:window.FP360PRODUCTION.normalizeProduction(a.production);return u});m.gradeBook=o.gradeBook===undefined?{plan:null,records:[]}:window.FP360GRADE.normalizeBook(o.gradeBook);m.apiLedger=window.FP360PRODUCTION.normalizeApiLedger(o.apiLedger);m.edition=window.FP360PRODUCTION.normalizeEdition(o.edition,m.id);return m});let m=modules.find(x=>x.id===raw.mid)||modules[0];let u=m.units.find(x=>x.id===raw.uid)||m.units[0];return {version,modules,mid:m.id,uid:u.id};}
+function normalize(raw){if(!raw||raw.version!==version||!Array.isArray(raw.modules)||!raw.modules.length)throw Error('Formato de biblioteca no compatible');const seen=new Set();let modules=raw.modules.map(o=>{if(!o||!Array.isArray(o.units)||!o.units.length)throw Error('Módulo sin unidades');let m=makeModule();for(const f of mFields){if(f==='approved')m[f]=o[f]===true;else if(typeof o[f]==='string'||typeof o[f]==='number')m[f]=o[f];}m.assetInventory=typeof o.assetInventory==='string'?o.assetInventory:'';if(!['ask','existing','partial','create'].includes(m.identity))m.identity='ask';if(m.identity==='ask')m.approved=false;m.id=String(o.id||uid());if(seen.has(m.id))m.id=uid();seen.add(m.id);m.units=o.units.map(a=>{let u=makeUnit();for(const f of uFields)if(typeof a[f]==='string'||typeof a[f]==='number')u[f]=a[f];if(!['ChatGPT','Gemini','DeepSeek','Claude','Qwen','Kimi'].includes(u.provider))u.provider='ChatGPT';u.id=String(a.id||uid());if(seen.has(u.id))u.id=uid();seen.add(u.id);u.selected=Array.isArray(a.selected)?resources.map(r=>r[0]).filter(k=>a.selected.includes(k)):[...defaultsU.selected];u.marks=Array.isArray(a.marks)?a.marks.filter(x=>typeof x==='string'):[];u.edits={};if(a.edits&&typeof a.edits==='object')for(const [k,v] of Object.entries(a.edits))if(['context','identity','audit','package','scenario',...resources.map(r=>r[0])].includes(k)&&typeof v==='string')u.edits[k]=v;u.current=String(a.current||'context');u.editorialDocs=normalizeEditorialDocs(a.editorialDocs);u.practiceDocs=normalizePracticeDocs(a.practiceDocs);u.portfolioDocs=normalizePortfolioDocs(a.portfolioDocs);u.examDocs=normalizeExamDocs(a.examDocs);u.curriculum=a.curriculum==null?null:window.FP360VISUAL.normalizeCurriculum(a.curriculum);u.batch=a.batch==null?null:window.FP360VISUAL.normalizeBatch(a.batch);u.auditRules=a.auditRules==null?[]:window.FP360PRODUCTION.normalizeAuditRules(a.auditRules);u.production=a.production===undefined?{choices:{},reviews:{},contextReview:''}:window.FP360PRODUCTION.normalizeProduction(a.production);return u});m.gradeBook=o.gradeBook===undefined?{plan:null,records:[]}:window.FP360GRADE.normalizeBook(o.gradeBook);m.apiLedger=window.FP360PRODUCTION.normalizeApiLedger(o.apiLedger);m.edition=window.FP360PRODUCTION.normalizeEdition(o.edition,m.id);if(o.catalogue!=null)m.catalogue=window.FP360PRODUCTION.normalizeCatalogueSnapshot(o.catalogue);return m});let m=modules.find(x=>x.id===raw.mid)||modules[0];let u=m.units.find(x=>x.id===raw.uid)||m.units[0];return {version,modules,mid:m.id,uid:u.id};}
 
 const EDITORIAL_VERSION='fp360.editorial.v1';
 const EDITORIAL_TYPES={manual:'alumnado',guide:'profesorado',activities:'alumnado',solutions:'profesorado',case:'alumnado',unit_plan:'profesorado',presentation:'alumnado',infographic:'alumnado'};
@@ -1381,15 +1381,46 @@ function renderApiLedger(){
  for(const r of l.rates)rows.append(makeEl('p','muted',r.provider+' / '+r.model+' · '+r.input+' EUR/M entrada · '+r.output+' EUR/M salida'));
  for(const e of l.entries.slice(-20).reverse())rows.append(makeEl('p','muted',e.date+' · '+e.provider+' / '+e.model+' · '+e.source+' · '+e.status+' · '+(e.totalTokens??'tokens no informados')+' · '+(e.cost===null?'coste desconocido':e.cost.toFixed(4)+' EUR')));
 }
+let catalogueLibrary={schema:'fp360.curriculum.library.v1',defaultId:'adg',catalogues:[]},catalogueReady=false,catalogueBusy=false;
+const builtinCatalogue=()=>window.FP360ADG?{...window.FP360ADG,id:'adg',revision:window.FP360ADG.retrieved||'Integrado',territory:'Canarias'}:null;
+function allCatalogues(){return [builtinCatalogue(),...catalogueLibrary.catalogues].filter(Boolean);}
 function adgRecord(m){
+ if(m.catalogue){const c=m.catalogue;return c.family===m.family&&c.cycle===m.cycle&&c.record.code===String(m.code).trim()&&c.record.title===String(m.module).trim()?c.record:null;}
+ if(m.family!=='Administración y Gestión')return null;
  const c=window.FP360ADG?.cycles?.find(c=>c.title===m.cycle);
  return c?.modules.find(r=>r.code===String(m.code).trim())||null;
 }
+function catalogueSource(c,r){
+ const label=c.catalogId==='adg'||c.id==='adg'?'Currículo básico oficial (catálogo integrado): ':'Fuente curricular declarada (importación docente; contrastar texto y vigencia): ';
+ return [label+r.source,c.regional||r.regionalSource?'Concreción autonómica: '+(r.regionalSource||c.regional):'',r.note||''].filter(Boolean).join('\n');
+}
+async function loadCatalogueLibrary(){
+ try{const raw=native?await native('load_curriculum_library'):localStorage.getItem('fp360-curriculum-library-v1');catalogueLibrary=prod().normalizeCatalogueLibrary(raw==null?null:JSON.parse(raw));catalogueReady=true;}
+ catch(e){catalogueReady=false;notice('No se pudo cargar la biblioteca curricular local. No se sobrescribirá: '+String(e),true);}
+ refreshCataloguePicker(true);
+}
+async function storeCatalogueLibrary(next){
+ if(!catalogueReady||catalogueBusy)throw Error('Biblioteca curricular no disponible o guardado en curso.');
+ catalogueBusy=true;
+ try{const value=prod().normalizeCatalogueLibrary(next),payload=JSON.stringify(value);
+  if(native)await native('save_curriculum_library',{payload});else localStorage.setItem('fp360-curriculum-library-v1',payload);
+  catalogueLibrary=value;refreshCataloguePicker(true);
+ }finally{catalogueBusy=false;}
+}
+function refreshCataloguePicker(useDefault=false){
+ const select=$('adgFamily');if(!select)return;const previous=select.value,all=allCatalogues();
+ select.replaceChildren();opt(select,'','Selecciona catálogo');for(const c of all)opt(select,c.id,c.family+' · '+c.territory+' · '+c.revision);
+ select.value=(useDefault?catalogueLibrary.defaultId:previous)||catalogueLibrary.defaultId;
+ if(!all.some(c=>c.id===select.value))select.value=all[0]?.id||'';
+ select.onchange();
+ const status=$('catalogueDefaultStatus');if(status)status.textContent=(catalogueReady?'':'Almacén local no disponible. ')+ 'Predeterminado: '+(all.find(c=>c.id===catalogueLibrary.defaultId)?.family||'ADG (no disponible)')+' · '+catalogueLibrary.catalogues.length+' catálogos importados.';
+}
+
 function refreshADGUnit(){
  if(!workspaceMounted||!$('adgUnitRows'))return;
  const root=$('adgUnitRows'),status=$('adgUnitStatus'),apply=$('adgApplyCE'),mod=adgRecord(M());
  root.replaceChildren();apply.disabled=true;
- if(!mod){status.textContent='Selecciona un módulo del catálogo ADG en Módulo profesional. Para otros módulos permanece disponible la ficha manual.';return;}
+ if(!mod){status.textContent='Selecciona un módulo de un catálogo curricular en Módulo profesional o utiliza la ficha manual.';return;}
  const m=M(),u=U(),current=new Set((u.curriculum?.outcomes||[]).flatMap(r=>r.criteria.map(c=>c.id))),coverage=prod().catalogueCoverage(m,mod);
  const coverageById=new Map(coverage.ras.flatMap(r=>r.criteria.map(c=>[c.id,c])));
  status.textContent=mod.code+' · '+mod.title+' · '+mod.outcomes.length+' RA · '+mod.outcomes.reduce((n,r)=>n+r.criteria.length,0)+' CE · '+(mod.year||'')+' · '+(mod.hoursAnnual||'—')+' h de módulo (referencia). Selecciona únicamente los que se trabajan en esta unidad.'+(mod.note?' '+mod.note:'');
@@ -1415,7 +1446,7 @@ function refreshADGUnit(){
    const outcomes=mod.outcomes.map(r=>({...r,criteria:r.criteria.filter(c=>ids.has(c.id))})).filter(r=>r.criteria.length);
    if(!outcomes.length)throw Error('Selecciona al menos un criterio de evaluación.');
    const sources=String(m.sources||'').trim();
-   const source=sources.includes(mod.source)?sources:[sources,'Currículo básico oficial: '+mod.source,'Concreción autonómica: '+window.FP360ADG.regional].filter(Boolean).join('\n');
+   const source=sources.includes(mod.source)?sources:[sources,catalogueSource(m.catalogue||builtinCatalogue()||{id:'adg',regional:''},mod)].filter(Boolean).join('\n');
    const c=window.FP360VISUAL.normalizeCurriculum({module:String(m.module).trim(),source,outcomes}),t=window.FP360VISUAL.curriculumText(c);
    const contents=[...root.querySelectorAll('input[data-content]:checked')].map(e=>mod.contents[Number(e.dataset.content)]);
    if(!confirm('Se incorporarán '+ids.size+' CE literales a esta unidad. '+(sources!==source?'Se añadirá la referencia oficial al módulo; las otras unidades deberán revisar su contexto. ':'')+'Los RA/CE actuales se sustituirán; los materiales y las calificaciones se conservarán. ¿Continuar?'))return;
@@ -1445,26 +1476,53 @@ function renderADGCoverage(){
  for(const issue of c.issues)root.append(makeEl('p','warn',(issue.unit||'Unidad sin nombre')+' · '+(issue.criterion?issue.criterion+' · ':'')+issue.reason));
 }
 function mountADGCatalog(module,unit){
- const panel=makeEl('div','panel');panel.append(makeEl('h2','','Catálogo curricular · Administración y Gestión'),makeEl('p','muted','Selecciona el ciclo y módulo profesional. Se crea un proyecto nuevo; los proyectos existentes no se sobrescriben. El catálogo incluye enseñanzas mínimas oficiales; la programación, las unidades y la evaluación del centro se configuran aparte.'));
+ const panel=makeEl('div','panel');panel.append(makeEl('h2','','Biblioteca curricular · Familias profesionales'),makeEl('p','muted','Selecciona una familia, su revisión curricular, ciclo y módulo. Los catálogos importados requieren contraste con la fuente oficial. Cada nuevo proyecto conserva una copia del currículo seleccionado; las actualizaciones no modifican proyectos existentes.'));
+ const family=makeEl('select');family.id='adgFamily';const familyLabel=makeEl('label','','Familia / catálogo curricular');familyLabel.htmlFor=family.id;
+ const pin=makeEl('button','secondary','Fijar catálogo como predeterminado');pin.id='cataloguePin';const pinStatus=makeEl('p','muted');pinStatus.id='catalogueDefaultStatus';
+ panel.append(familyLabel,family,pin,pinStatus);
+ pin.onclick=async()=>{try{if(!family.value)throw Error('Selecciona un catálogo.');await storeCatalogueLibrary({...catalogueLibrary,defaultId:family.value});notice('Catálogo predeterminado guardado para esta instalación.');}catch(e){notice(String(e),true);}};
+ const manage=makeEl('details');manage.append(makeEl('summary','','Importar currículos y gestionar catálogos'));
+ const note=makeEl('p','muted','Importa un JSON fp360.curriculum.family.v1 o una biblioteca fp360.curriculum.library.v1. Usa la plantilla o el prompt para transformar un documento oficial PDF/Word en JSON mediante una IA externa y verifica literalmente sus RA y CE. No se descargan ni interpretan automáticamente los PDF; no incluyas datos de alumnos.');manage.append(note);
+ const template={schema:'fp360.curriculum.family.v1',id:'familia-revision-ejemplo',family:'FAMILIA PROFESIONAL (sustituir)',revision:'Referencia y fecha de revisión',territory:'Canarias',regional:'URL o referencia autonómica',cycles:[{id:'ciclo-ejemplo',title:'Nombre oficial del ciclo',modules:[{code:'0000',title:'Título oficial del módulo',source:'Referencia normativa oficial (sustituir)',year:'1.º',hoursAnnual:null,outcomes:[{id:'RA1',text:'SUSTITUIR por el texto literal del RA',criteria:[{id:'RA1.a',text:'SUSTITUIR por el CE literal'}]}],contents:[]}]}]};
+ const templateBtn=makeEl('button','secondary','Descargar plantilla JSON');templateBtn.onclick=()=>download('FP360_plantilla_curriculo.json',JSON.stringify(template,null,2),'application/json');
+ const promptBtn=makeEl('button','secondary','Descargar prompt de extracción curricular');promptBtn.onclick=()=>download('FP360_curriculo_importacion_prompt.txt','Extrae exclusivamente el currículo profesional RA/CE de los documentos normativos adjuntos. Devuelve un JSON siguiendo este esquema. No inventes códigos, RA, CE, títulos, horas ni fuentes. Respeta los textos literales y las revisiones normativas; si un dato no consta, usa null en hoursAnnual, cadena vacía en year o regional, y no incluyas módulos incompletos. No conviertas competencias específicas en RA. Identifica una versión e ID únicos. Elimina todos los marcadores de ejemplo. Devuelve solo JSON.\n\n'+JSON.stringify(template,null,2),'text/plain');
+ const exportBtn=makeEl('button','secondary','Exportar biblioteca curricular');exportBtn.onclick=()=>download('FP360_catalogos_curriculares.json',JSON.stringify(catalogueLibrary,null,2),'application/json');const tools=makeEl('div','bar');tools.append(templateBtn,promptBtn,exportBtn);manage.append(tools);
+ const upload=makeEl('input');upload.id='catalogueFile';upload.type='file';upload.accept='.json,application/json';const uploadLabel=makeEl('label','','Archivo curricular JSON');uploadLabel.htmlFor=upload.id;
+ const input=makeEl('textarea');input.id='catalogueInput';input.rows=5;input.placeholder='O pega el JSON del catálogo';const label=makeEl('label','','Contenido JSON');label.htmlFor=input.id;
+ const defLabel=makeEl('label'),def=makeEl('input');def.id='catalogueSetDefault';def.type='checkbox';def.checked=true;defLabel.append(def,document.createTextNode(' Fijar el catálogo importado como predeterminado'));
+ const add=makeEl('button','','Validar e importar catálogo');add.id='catalogueImport';const result=makeEl('p','muted');result.id='catalogueImportStatus';manage.append(uploadLabel,upload,label,input,defLabel,add,result);
+ upload.onchange=async()=>{try{const f=upload.files[0];if(!f)return;if(f.size>16*1024*1024)throw Error('Archivo curricular superior a 16 MiB.');input.value=await f.text();}catch(e){result.textContent=String(e);}finally{upload.value='';}};
+ add.onclick=async()=>{if(catalogueBusy||!editionCanChange())return;try{
+  if(edBytes(input.value)>16*1024*1024)throw Error('Archivo curricular demasiado grande.');
+  const raw=JSON.parse(input.value),next=prod().importFamilyCatalogue(catalogueLibrary,raw);
+  const added=raw.schema==='fp360.curriculum.library.v1'?prod().normalizeCatalogueLibrary(raw).catalogues:[prod().normalizeFamilyCatalogue(raw)];
+  if(JSON.stringify(added).includes('SUSTITUIR por')||added.some(c=>c.id==='familia-revision-ejemplo'))throw Error('Sustituye los datos de ejemplo por el currículo real.');
+  const modules=added.reduce((n,c)=>n+c.cycles.reduce((k,x)=>k+x.modules.length,0),0);
+  if(!confirm('Importar '+added.length+' catálogo(s), '+modules+' entradas de módulo. Confirma que has contrastado los textos y fuentes con la normativa oficial. No se sustituirán proyectos existentes. ¿Continuar?'))return;
+  if(def.checked)next.defaultId=raw.schema==='fp360.curriculum.library.v1'?prod().normalizeCatalogueLibrary(raw).defaultId:added[0].id;
+  await storeCatalogueLibrary(next);input.value='';result.textContent='Catálogo guardado localmente: '+modules+' entradas de módulo. Revisión docente declarada; no certificación normativa.';
+ }catch(e){result.textContent=String(e);notice(String(e),true);}};
+ panel.append(manage);
  const cycle=makeEl('select'),year=makeEl('select'),mod=makeEl('select');cycle.id='adgCycle';year.id='adgYear';mod.id='adgModule';opt(year,'','Todos los cursos');opt(year,'1.º','1.º');opt(year,'2.º','2.º');
  const label1=makeEl('label','','Ciclo formativo');label1.htmlFor=cycle.id;
  const label2=makeEl('label','','Módulo profesional');label2.htmlFor=mod.id;
  const status=makeEl('p','muted'),create=makeEl('button','','Crear proyecto desde currículo');status.id='adgCatalogStatus';create.id='adgCreate';create.disabled=true;
  const yearLabel=makeEl('label','','Curso');yearLabel.htmlFor=year.id;panel.append(label1,cycle,yearLabel,year,label2,mod,status,create);module.before(panel);
- const catalog=window.FP360ADG,cycles=catalog?.cycles||[];
- opt(cycle,'','Selecciona ciclo');for(const c of cycles)opt(cycle,c.id,c.title);
+ let catalog=null,cycles=[];
+ family.onchange=()=>{catalog=allCatalogues().find(c=>c.id===family.value)||null;cycles=catalog?.cycles||[];cycle.replaceChildren();opt(cycle,'','Selecciona ciclo');for(const c of cycles)opt(cycle,c.id,c.title);year.value='';cycle.onchange();};
  cycle.onchange=year.onchange=()=>{mod.replaceChildren();opt(mod,'','Selecciona módulo');const c=cycles.find(x=>x.id===cycle.value);for(const r of c?.modules||[])if(!year.value||r.year===year.value)opt(mod,r.code,r.code+' · '+r.title+(r.optional?' (optativa)':''));mod.onchange();};
- mod.onchange=()=>{const c=cycles.find(x=>x.id===cycle.value),r=c?.modules.find(x=>x.code===mod.value);create.disabled=!r;status.textContent=r?r.outcomes.length+' RA · '+r.outcomes.reduce((n,x)=>n+x.criteria.length,0)+' CE · '+(r.year||'Curso pendiente')+' · '+(r.hoursAnnual||'—')+' h de módulo (referencia BOC 13/11/2024) · Fuente: '+r.source+(r.note?' · '+r.note:''):cycles.length?'Catálogo local · '+catalog.retrieved:'Catálogo no generado en esta compilación. Utiliza la ficha manual; no se simulan datos curriculares.';};
+ mod.onchange=()=>{const c=cycles.find(x=>x.id===cycle.value),r=c?.modules.find(x=>x.code===mod.value);create.disabled=!r;status.textContent=r?r.outcomes.length+' RA · '+r.outcomes.reduce((n,x)=>n+x.criteria.length,0)+' CE · '+(r.year||'Curso pendiente')+' · '+(r.hoursAnnual||'—')+' h de módulo (referencia) · Fuente: '+r.source+(r.note?' · '+r.note:''):cycles.length?'Catálogo local · '+catalog.retrieved:'Catálogo no generado en esta compilación. Utiliza la ficha manual; no se simulan datos curriculares.';};
  create.onclick=()=>{
   if(restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy||aiBusy||prodBusy||rvBusy)return;
   const c=cycles.find(x=>x.id===cycle.value),r=c?.modules.find(x=>x.code===mod.value);if(!r||!safeLeave())return;
   if(!confirm('Crear un proyecto nuevo de '+r.code+' · '+r.title+' sin modificar los proyectos guardados. ¿Continuar?'))return;
-  const m=makeModule({family:catalog.family,cycle:c.title,module:r.title,code:r.code,year:r.year||'',territory:'Canarias',sources:'Currículo básico oficial: '+r.source+'\nConcreción autonómica: '+(r.regionalSource||catalog.regional)+(r.note?'\n'+r.note:'')});
+  const snapshot=prod().snapshotFamilyModule(catalog,c,r);const m=makeModule({family:catalog.family,cycle:c.title,module:r.title,code:r.code,year:r.year||'',territory:catalog.territory,sources:catalogueSource(snapshot,r),catalogue:snapshot});
+  if(edBytes(JSON.stringify({...state,modules:[...state.modules,m]}))>28*1024*1024){notice('Biblioteca superior a 28 MiB.',true);return;}
   state.modules.push(m);state.mid=m.id;state.uid=m.units[0].id;fill();showWorkspace('unit');$('unit').focus();
  };
- cycle.onchange();
+ refreshCataloguePicker(true);
  const coveragePanel=makeEl('details');coveragePanel.append(makeEl('summary','','Cobertura curricular del módulo activo'));const coverageRows=makeEl('div');coverageRows.id='adgCoverageRows';coveragePanel.append(coverageRows);panel.append(coveragePanel);
- const up=makeEl('div','panel');up.append(makeEl('h2','','Selección de RA y CE del catálogo ADG'));
+ const up=makeEl('div','panel');up.append(makeEl('h2','','Selección de RA y CE del catálogo curricular'));
  const us=makeEl('p','muted');us.id='adgUnitStatus';const rows=makeEl('div');rows.id='adgUnitRows';const apply=makeEl('button','','Incorporar selección a la unidad');apply.id='adgApplyCE';apply.disabled=true;up.append(us,rows,apply);
  return {panel,up};
 }
@@ -2049,11 +2107,12 @@ async function runNativeSmoke(){
 
 async function boot(){
  mountWorkspace();
- if(!native){fill();return}
+ if(!native){await loadCatalogueLibrary();fill();return}
  document.body.inert=true;
  try{const raw=await native('load_library');if(raw!==null)state=normalize(JSON.parse(raw));nativeReady=true;}
  catch(e){nativeReady=false;console.error(e);}
  finally{fill();document.body.inert=false;}
+ await loadCatalogueLibrary();
  await refreshCredentialStatus(true);
  await refreshBackupSettings();
  await automaticBackupTick();
