@@ -219,7 +219,7 @@ function baseFixPrompt(){return `CORRECCIÓN EDITORIAL DE MATERIALES YA GENERADO
 function fixPrompt(){return adapt(baseFixPrompt())}
 function render(){const u=U(),m=M(),seq=sequence(),sp=specs();if(!seq.includes(u.current))u.current=seq[0];const ix=seq.indexOf(u.current);$('projectTag').textContent=(m.module||'Módulo sin configurar')+' · '+(u.unit||'Unidad sin configurar');$('steps').replaceChildren();seq.forEach((k,i)=>{const b=document.createElement('button');b.className='step'+(k===u.current?' active':'');const no=document.createElement('span');no.className='number';no.textContent=String(i+1).padStart(2,'0');const t=document.createElement('span');t.textContent=sp[k].title;const mark=document.createElement('span');mark.className='mark';mark.textContent=u.marks.includes(k)?'✓ Copiado':u.edits[k]?'Editado':'';b.append(no,t,mark);b.onclick=()=>navigate(k);$('steps').append(b)});$('stepNum').textContent=`PASO ${ix+1} DE ${seq.length}`;$('currentTitle').textContent=sp[u.current].title;$('goal').textContent=sp[u.current].goal;const warnings=[];if(!m.module||!u.unit)warnings.push('Falta identificar módulo o unidad.');if(!u.ra||!u.ce)warnings.push('RA/CE pendientes de contraste.');if(m.identity==='ask')warnings.push('La IA debe preguntar por los activos gráficos y la guía.');else if(!m.approved)warnings.push('La identidad aún no está aprobada. No generar materiales definitivos.');if(u.edits[u.current])warnings.push('Este prompt tiene una edición guardada; no se recompone automáticamente hasta restaurar la plantilla.');$('gate').textContent=warnings.join(' ');$('gate').classList.toggle('hidden',!warnings.length);$('prev').disabled=ix===0;$('next').disabled=ix===seq.length-1;const count=seq.filter(k=>u.marks.includes(k)).length;$('progressText').textContent=`${count} de ${seq.length} prompts copiados`;$('progressBar').style.width=`${count/seq.length*100}%`;if(!editingDirty){lastDraft=promptFor(u.current);$('promptText').value=lastDraft}$('editor').classList.toggle('hidden',!shown);$('discreteText').classList.toggle('hidden',shown);$('show').textContent=shown?'Ocultar texto':'Mostrar texto';}
 function notice(t,bad=false){$('status').textContent=t;$('status').classList.toggle('danger',bad)}
-function safeLeave(){if(typeof programmingBusy!=='undefined'&&programmingBusy)return false;if(typeof programmingDirty!=='undefined'&&programmingDirty){if(!confirm('Hay cambios de programación sin guardar. ¿Descartarlos?'))return false;programmingDirty=false;programmingModuleId='';}if(typeof coherenceDirty!=='undefined'&&coherenceDirty){if(!confirm('Hay reglas de coherencia sin guardar. ¿Descartarlas?'))return false;fillCoherence();}if(typeof curriculumDirty!=='undefined'&&curriculumDirty){if(!confirm('Hay cambios de ficha curricular sin confirmar. ¿Descartarlos?'))return false;curriculumDirty=false;}if(!editingDirty)return true;if(!confirm('Hay una edición sin guardar. ¿Descartarla?'))return false;editingDirty=false;return true}
+function safeLeave(){if(typeof programmingBusy!=='undefined'&&programmingBusy)return false;if(typeof programmingDirty!=='undefined'&&(programmingDirty||$('programmingResponse')?.value)){if(!confirm('Hay cambios o una respuesta de programación sin guardar. ¿Descartarlos?'))return false;programmingDirty=false;programmingModuleId='';}if(typeof coherenceDirty!=='undefined'&&coherenceDirty){if(!confirm('Hay reglas de coherencia sin guardar. ¿Descartarlas?'))return false;fillCoherence();}if(typeof curriculumDirty!=='undefined'&&curriculumDirty){if(!confirm('Hay cambios de ficha curricular sin confirmar. ¿Descartarlos?'))return false;curriculumDirty=false;}if(!editingDirty)return true;if(!confirm('Hay una edición sin guardar. ¿Descartarla?'))return false;editingDirty=false;return true}
 function navigate(k){if(!safeLeave())return;U().current=k;editingDirty=false;save();render();notice('')}
 function move(d){const s=sequence(),i=s.indexOf(U().current);if(s[i+d])navigate(s[i+d])}
 async function clipboard(text){if(native){try{await native('copy_text',{text});return true}catch(e){return false}}try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(text);return true}}catch(e){}const a=document.createElement('textarea');a.value=text;a.style.cssText='position:fixed;left:-10000px;top:0;opacity:0';document.body.append(a);a.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}a.remove();return ok}
@@ -1322,13 +1322,14 @@ async function continueModuleProduction(mid){
 }
 async function exportWholeModule(audience){
  if(!native||prodBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy||aiBusy||rvBusy)return;
- if(coherenceDirty||curriculumDirty||editingDirty){notice('Guarda o descarta las ediciones pendientes antes de exportar.',true);return;}
+ if(programmingBusy||programmingDirty||coherenceDirty||curriculumDirty||editingDirty){notice('Guarda o descarta las ediciones pendientes antes de exportar.',true);return;}
  const m=M(),key=edKey(),status=$('moduleExportStatus');
  const tell=(text,bad=false)=>{status.textContent=text;status.classList.toggle('danger',bad);};
  prodBusy=true;++prodSeq;
  $('moduleStudent').disabled=$('moduleTeacher').disabled=$('prodStudent').disabled=$('prodTeacher').disabled=true;
  try{
   const items=await prodSyncAssets(m,key);
+  let programming=null;if(m.programming){tell('Comprobando normativa y programación antes de exportar…');await updateLegalSources(m);if(M()!==m||edKey()!==key)throw Error('Proyecto modificado.');programming=await prod().inspectProgramming(m,adgRecord(m),validateEditorial);if(!programming.approved)throw Error('La programación no está revisada o su normativa ha cambiado. Completa la auditoría en Programación didáctica.');}
   const snapshot=structuredClone(m),reports=await prod().inspectModuleProduction(snapshot,validateEditorial);
   const stamp=prod().moduleProductionStamp(reports);
   const allTasks=reports.flatMap(x=>prod().packageTasks(x.report,audience));
@@ -1351,8 +1352,9 @@ async function exportWholeModule(audience){
    if(key!==edKey()||M()!==m)throw Error('Proyecto modificado.');
    tell('Componiendo '+x.unit+' · '+t.title+'…');
    return prod().renderProductionTask(t,aud,snapshot,images,window);
-  });
+  },programming);
   await prodSyncAssets(m,key);
+  if(programming){const currentProgram=await prod().inspectProgramming(m,adgRecord(m),validateEditorial);if(!currentProgram.approved||currentProgram.stamp!==programming.stamp)throw Error('Programación modificada durante la composición; ZIP descartado.');}
   const current=await prod().inspectModuleProduction(M(),validateEditorial);
   if(key!==edKey()||M()!==m||stamp!==prod().moduleProductionStamp(current))throw Error('Contenido, contexto o activos modificados; paquete descartado.');
   const ok=await native('export_production',{payload:bytesBase64(result.bytes),audience:'modulo-'+audience});
@@ -2083,7 +2085,7 @@ function renderLegalSources(){
  root.append(makeEl('p','muted','Última consulta: '+new Date(p.legal.checkedAt).toLocaleString('es-ES')+' · '+(p.legalApproval===p.legal.digest?'Aplicabilidad confirmada por el docente':'Pendiente de contrastar y confirmar')));
  for(const src of p.legal.sources){
   const block=makeEl('details'),head=makeEl('summary','',src.title);block.append(head);const a=makeEl('a','','Abrir fuente oficial');a.href=src.url;a.target='_blank';a.rel='noopener noreferrer';block.append(a);
-  for(const l of src.links){const link=makeEl('a','',l.title);link.href=l.url;link.target='_blank';link.rel='noopener noreferrer';const line=makeEl('p');line.append(link);block.append(line);}
+  for(const l of src.links){const link=makeEl('a','',l.title);link.href=l.url;link.target='_blank';link.rel='noopener noreferrer';const line=makeEl('div','bar');line.append(link);const add=makeEl('button','small secondary','Incorporar referencia');add.onclick=()=>{if(workModeBusy())return;const field=$('pg-law');if(!field.value.includes(l.url)){field.value=(field.value.trim()+'\n'+l.title+' · '+l.url).trim();field.dispatchEvent(new Event('input'));notice('Referencia incorporada al borrador normativo. Guarda y contrasta su aplicabilidad.');}};line.append(add);block.append(line);}
   root.append(block);
  }
 }
