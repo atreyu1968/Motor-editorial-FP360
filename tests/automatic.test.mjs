@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import {pilot} from '../audit/pilot-fixture.mjs';
 import {curriculumText,batchRequest} from '../editorial/visual.mjs';
-import {preflightAutomatic,runAutomaticProduction,draftModuleReports,buildAutomaticDraftZip,planFromSelectedCurricula,inspectModuleProduction,moduleProductionStamp} from '../editorial/production.mjs';
+import {preflightAutomatic,runAutomaticProduction,draftModuleReports,buildAutomaticDraftZip,planFromSelectedCurricula,inspectModuleProduction,moduleProductionStamp,buildExamRosterZip} from '../editorial/production.mjs';
 import {parseRoster,mergeRoster,gradeDelivery,appendRecord,evaluate} from '../editorial/gradebook.mjs';
 import {assignExam} from '../editorial/exam.mjs';
 
@@ -95,4 +95,30 @@ test('Cinco alumnos: entrega objetiva, examen, recuperación y plan existente si
  assert.equal(evaluate(m.gradeBook,'A01').percent,100);assert.equal(evaluate(m.gradeBook,'A04').percent,0);assert.equal(evaluate(m.gradeBook,'A05').percent,null);
  const before=m.gradeBook.records.length;
  m.gradeBook=mergeRoster(m.gradeBook,parseRoster('A01;Otro grupo;Ficticio actualizado'));assert.equal(m.gradeBook.records.length,before);assert.equal(m.gradeBook.plan.students.length,5);
+});
+
+
+test('Exámenes de grupo: bloquea banco no revisado y genera solo HTML individual sin nombres ni soluciones',async()=>{
+ const {m,u,hooks}=fixture(['portfolio','test','grade']);
+ await runAutomaticProduction(m,validate,settings,hooks);
+ m.gradeBook=mergeRoster(m.gradeBook,parseRoster('A01;Grupo;PERSONA_FICTICIA_A\nA02;Grupo;PERSONA_FICTICIA_B'));
+ const bank=u.examDocs[0],images={roles:{header:{data:'data:image/jpeg;base64,AA=='},footer:{data:'data:image/jpeg;base64,AA=='}}};
+ await assert.rejects(()=>buildExamRosterZip(m,u.id,bank.id,1,'',['A01','A02'],images,validate),/aprueba/);
+ // Explicit teacher approval is simulated only in the fixture.
+ const {report}=(await draftModuleReports(m,validate))[0];
+ u.production.contextReview=report.base;u.production.reviews=Object.fromEntries(report.tasks.map(t=>[t.id,t.stamp]));
+ const pack=await buildExamRosterZip(m,u.id,bank.id,1,'',['A01','A02'],images,validate);
+ const zip=await JSZip.loadAsync(pack.bytes),manifest=JSON.parse(await zip.file('ASIGNACIONES_RESERVADO.json').async('string'));
+ assert.equal(manifest.entries.length,2);
+ for(const entry of manifest.entries){
+  const html=await zip.file(entry.file).async('string');
+  assert.ok(html.includes(entry.student));assert.ok(!html.includes('PERSONA_FICTICIA'));
+  assert.ok(!html.includes('"correct":'));assert.equal(entry.version,assignExam(bank.doc,bank.id,entry.student,1).version);
+ }
+ await assert.rejects(()=>buildExamRosterZip(m,u.id,bank.id,1,'',['DESCONOCIDO'],images,validate),/alumnado/);
+});
+test('Una respuesta abierta no se convierte automáticamente en cero',()=>{
+ const {m,u,portfolio}=pilot(),e={schema:'fp360.portfolio.evidence.v1',version:u.portfolioDocs[0].id,student:'FICTICIO_1',finished:true,answers:portfolio.activities.map(a=>({id:a.id,value:a.kind==='open'?'Explicación del alumno':a.kind==='number'?String(a.answer):a.correct})),updated:'2026-01-01T10:00:00Z'};
+ const r=gradeDelivery(m,e,{kind:'portfolio'},'r1',e.updated);
+ assert.equal(r.pending,true);assert.equal(r.count,1);assert.equal(m.gradeBook.records.length,0);
 });
