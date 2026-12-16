@@ -467,8 +467,13 @@ export async function preflightAutomatic(m,validateEditorial,settings){
    if(t.source==='grade')throw Error('Confirma primero un plan de evaluación del módulo (puede estar sin alumnos).');
    if(t.compatible.length>1)throw Error('Selecciona una versión compatible de '+t.title+' en '+u.unit+'.');
    if(t.compatible.length===1)continue;
-   if(u.batch?.kind===t.source&&['exam','portfolio'].includes(t.source)&&u.batch.context!==generationContext(m,u))throw Error('Lote desactualizado de '+u.unit+'.');
-   generationSpec(m,u,t.id,automaticSettings(u,t,settings));
+   const options=automaticSettings(u,t,settings);
+   if(u.batch?.kind===t.source&&['exam','portfolio'].includes(t.source)){
+    if(u.batch.context!==generationContext(m,u)||u.batch.target!==options.count)throw Error('Lote desactualizado o con cantidad distinta en '+u.unit+'.');
+    if(t.source==='portfolio'&&u.batch.header.minimumPerCE!==options.minimum)throw Error('El lote guardado usa otro mínimo de actividades por CE en '+u.unit+'.');
+    if(t.source==='exam'&&(u.batch.header.criteria.some(c=>c.perAttempt!==options.quota)||['attempts','minutes','penalty','passPercent','noRepeat'].some(k=>u.batch.header.policy[k]!==options[k])))throw Error('El lote guardado usa otra política de examen en '+u.unit+'. Recupera sus parámetros antes de continuar.');
+   }
+   generationSpec(m,u,t.id,options);
   }
  }
  return reports;
