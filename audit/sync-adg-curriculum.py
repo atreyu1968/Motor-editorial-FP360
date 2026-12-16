@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Build a bundled, offline ADG curriculum from official legislation.
+Never infer missing RA/CE. A missing required module prevents publication.
+The source is the consolidated BOE text, not a local teaching programme.
+"""
+import argparse, datetime, hashlib, json, re, urllib.request
+from html.parser import HTMLParser
+from pathlib import Path
+
+BOE="https://www.boe.es/buscar/act.php?id="
+CANARIAS="https://www.gobiernodecanarias.org/educacion/web/formacion_profesional/ensenanzas/implantacion_curriculos/imolantacion-curriculos-lomloe-looifp/"
+SOURCES={
+ "gb":"BOE-A-2014-2360","gm":"BOE-A-2009-19148",
+ "af":"BOE-A-2011-19533","ad":"BOE-A-2011-19531",
+ "common":"BOE-A-2023-16889","gbproject":"BOE-A-2024-10683","gmproject":"BOE-A-2024-10684",
+}
+# Current professional modules. General education areas of GB and optatives
+# require separate curricular structures; they are not fabricated as RA.
+COMMON_GM=[("0156","common"),("1664","common"),("1709","common"),("1710","common"),("1708","common"),("1713","gmproject")]
+COMMON_GS=[("0179","common"),("1665","common"),("1709","common"),("1710","common"),("1708","common")]
+CYCLES=[
+ ("gb","CFGB Servicios Administrativos",[(f"{n:04d}","gb") for n in range(3001,3007)]+[("3159","common"),("3160","gbproject")]),
+ ("gm","CFGM Gestión Administrativa",[(f"{n:04d}","gm") for n in [437,438,439,440,441,442,443,446,448]]+COMMON_GM),
+ ("af","CFGS Administración y Finanzas",[(f"{n:04d}","af") for n in range(647,658)]+COMMON_GS),
+ ("ad","CFGS Asistencia a la Dirección",[(f"{n:04d}","ad") for n in [647,648,649,650,651,661,662,663,664,180]]+COMMON_GS),
+]
+class Blocks(HTMLParser):
+ def __init__(self):
+  super().__init__(convert_charrefs=True); self.tag=None; self.buf=[]; self.rows=[]
+ def handle_starttag(self,tag,attrs):
+  if tag in {"p","h2","h3","h4","h5","h6"}:
+   if self.tag: self.flush()
+   self.tag=tag;self.buf=[]
+  elif tag=="br" and self.tag:self.buf.append(" ")
+ def handle_data(self,data):
+  if self.tag:self.buf.append(data)
+ def handle_endtag(self,tag):
+  if tag==self.tag:self.flush()
+ def flush(self):
+  t=" ".join("".join(self.buf).split())
+  if t:self.rows.append(t)
+  self.tag=None;self.buf=[]
+
+CODE=re.compile(r"^C[oó]digo\s*:\s*(\d{4})\.?$",re.I)
+TITLE=re.compile(r"^M[oó]dulo profesional\s*:\s*(.+?)\.?$",re.I)
+RA=re.compile(r"^(\d{1,2})\.\s*(.+)")
+CE=re.compile(r"^([a-zñ])\)\s*(.+)",re.I)
+RA_HEADER=re.compile(r"^Resultados de aprendizaje y criterios de evaluaci[oó]n[.:]?$",re.I)
+CE_HEADER=re.compile(r"\s*Criterios de evaluaci[oó]n\s*:\s*$",re.I)
+STOP=re.compile(r"^(?:Duraci[oó]n\s*:|Contenidos(?:\s+b[aá]sicos)?\s*:|Orientaciones pedag[oó]gicas|M[oó]dulo profesional\s*:|Equivalencia en cr[eé]ditos|ANEXO\b|Espacios y equipamientos)",re.I)
+def parse_module(rows,code):
+ candidates=[]
+ for i,s in enumerate(rows):
+  c=CODE.fullmatch(s)
+  if not c or c[1]!=code:continue
+  title=next((TITLE.fullmatch(x)[1] for x in reversed(rows[max(0,i-8):i]) if TITLE.fullmatch(x)),None)
+  if not title:continue
+  head=next((j for j in range(i+1,min(i+12,len(rows))) if RA_HEADER.fullmatch(rows[j])),None)
+  if head is None:continue
+  outcomes=[];contents=[];end=head+1
+  for j in range(head+1,len(rows)):
+   line=rows[j];end=j
+   if STOP.match(line) or CODE.fullmatch(line):break
+   r=RA.fullmatch(line);c=CE.fullmatch(line)
+   if r:
+    if int(r[1])!=len(outcomes)+1:raise ValueError(f"{code}: secuencia RA no consecutiva")
+    outcomes.append({"id":"RA"+r[1],"text":CE_HEADER.sub("",r[2]).strip(),"criteria":[]})
+   elif c and outcomes:
+    r=outcomes[-1];r["criteria"].append({"id":r["id"]+"."+c[1].lower(),"text":c[2].strip()})
+   elif CE_HEADER.fullmatch(line) or not outcomes:continue
+   else:
+    # Unknown block after RA is not silently discarded: stop only if final RA has CE,
+    # and fail when another numbered result/criterion follows before a known boundary.
+    if outcomes[-1]["criteria"]:
+     following=rows[j+1:j+4]
+     if any(RA.fullmatch(x) or CE.fullmatch(x) for x in following):raise ValueError(f"{code}: bloque inesperado dentro de RA/CE: {line[:100]}")
+     break
+    raise ValueError(f"{code}: texto inesperado antes de CE: {line[:100]}")
+  if not outcomes or any(not r["criteria"] for r in outcomes):continue
+  if len(outcomes)>30 or any(len(r["criteria"])>30 for r in outcomes):raise ValueError(f"{code}: tamaño incompatible")
+  if len({c["id"] for r in outcomes for c in r["criteria"]})!=sum(len(r["criteria"]) for r in outcomes):raise ValueError(f"{code}: CE duplicados")
+  # Contents, when present in the official module, are kept as separate blocks.
+  start=next((j for j in range(end,min(end+8,len(rows))) if re.match(r"^Contenidos(?:\s+b[aá]sicos)?\s*:",rows[j],re.I)),None)
+  if start is not None:
+   for line in rows[start+1:]:
+    if STOP.match(line) or CODE.fullmatch(line):break
+    contents.append(line)
+  candidates.append({"code":code,"title":title,"outcomes":outcomes,"contents":contents})
+ if not candidates:raise ValueError(f"{code}: no se localizaron RA/CE en la fuente oficial")
+ # Repeated modules in GB must have identical outcomes or require review.
+ first=candidates[0]
+ if any(x["outcomes"]!=first["outcomes"] for x in candidates[1:]):raise ValueError(f"{code}: versiones curriculares distintas en la fuente")
+ return first
+
+def main():
+ ap=argparse.ArgumentParser();ap.add_argument("--out",default="frontend/curriculum-adg.js");ap.add_argument("--cache",type=Path);args=ap.parse_args()
+ pages={};provenance={}
+ for key,ident in SOURCES.items():
+  url=BOE+ident
+  if args.cache:
+   raw=(args.cache/(ident+".html")).read_bytes()
+  else:
+   req=urllib.request.Request(url,headers={"User-Agent":"MotorEditorialFP360/0.28 (public legislation curriculum catalogue)"})
+   with urllib.request.urlopen(req,timeout=60) as r:raw=r.read(30*1024*1024+1)
+  if len(raw)>30*1024*1024:raise ValueError("Fuente demasiado grande")
+  parser=Blocks();parser.feed(raw.decode("utf-8-sig"));pages[key]=parser.rows
+  provenance[key]={"url":url,"sha256":hashlib.sha256(raw).hexdigest()}
+ cycles=[]
+ for key,title,spec in CYCLES:
+  modules=[]
+  for code,source in spec:
+   item=parse_module(pages[source],code);item["source"]=provenance[source]["url"]
+   if code=="0441" and (len(item["outcomes"])!=5 or sum(len(r["criteria"]) for r in item["outcomes"])!=41):raise ValueError("0441: RA/CE no coinciden con la comprobación de referencia 5/41")
+   modules.append(item)
+  cycles.append({"id":key,"title":title,"modules":modules})
+ catalog={"schema":"fp360.curriculum.adg.v1","family":"Administración y Gestión","retrieved":datetime.date.today().isoformat(),"scope":"Enseñanzas mínimas estatales; contrastar concreción autonómica y programación","regional":CANARIAS,"sources":provenance,"cycles":cycles}
+ out=Path(args.out);out.parent.mkdir(parents=True,exist_ok=True)
+ out.write_text("window.FP360ADG="+json.dumps(catalog,ensure_ascii=False,separators=(",",":"))+";\n",encoding="utf-8")
+ print("Catálogo:",len(cycles),"ciclos,",sum(len(c["modules"]) for c in cycles),"entradas de módulo")
+if __name__=="__main__":main()
