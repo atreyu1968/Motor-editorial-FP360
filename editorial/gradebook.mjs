@@ -132,3 +132,29 @@ export function mergeRoster(book,students){
  const plan=validatePlan({...book.plan,students:[...map.values()]});
  return normalizeBook({...book,plan});
 }
+
+
+// Grade the actual finalised delivery against its local master.
+// Free-text answers require a rubric review; do not turn pending marks into zero.
+export function gradeDelivery(m,evidence,{kind,bankVersion,attempt,scope='',manual={}},recordId,imported){
+ evidenceKey(evidence);
+ const plan=m.gradeBook?.plan;validatePlanForModule(plan,m);
+ if(!plan.students.some(s=>s.code===evidence.student))fail('Alumno no incorporado: '+evidence.student);
+ let report;
+ if(kind==='portfolio'){
+  const docs=m.units.flatMap(u=>(u.portfolioDocs||[]).filter(r=>r.id===evidence.version));
+  if(docs.length!==1)fail('No se encuentra una versión única del portafolio.');
+  const d=docs[0];report=assess(d.doc,d.id,evidence,manual);
+  if(report.summary.pending)return {pending:true,student:evidence.student,unit:d.doc.unit,version:d.id,count:report.summary.pending};
+ }else if(kind==='exam'){
+  const docs=m.units.flatMap(u=>(u.examDocs||[]).filter(r=>r.id===bankVersion));
+  if(docs.length!==1)fail('No se encuentra una versión única del banco.');
+  report=gradeExam(docs[0].doc,bankVersion,evidence.student,attempt,scope,evidence);
+ }else fail('Instrumento no admitido.');
+ const record=recordFromEvidence(report,m,evidence,recordId,imported);
+ for(const score of record.scores){
+  const c=plan.outcomes.find(r=>r.id===score.ra)?.criteria.find(c=>c.id===score.ce&&c.text===score.text);
+  if(!c||!c.slots.some(s=>s.unit===record.unit&&s.kind===record.kind))fail('Evidencia no prevista en el plan: '+score.ce);
+ }
+ return {pending:false,record,report};
+}
