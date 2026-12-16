@@ -836,14 +836,14 @@ export const programmingAiFields=[
  ['principles','Principios básicos de la programación'],['context','Influencia del entorno en la enseñanza-aprendizaje'],['methodPrinciples','Principios de la metodología'],['method','Estructura de la metodología'],['interdisciplinary','Interdisciplinariedad y coordinación'],['diversity','Atención a la diversidad e inclusión']
 ];
 export function normalizeProgramming(raw){
- if(raw==null)return {schema:'fp360.programming.v1',facts:{},narrative:{},narrativeBasis:'',provenance:null,review:'',legal:null,legalApproval:''};
+ if(raw==null)return {schema:'fp360.programming.v1',facts:{},narrative:{},narrativeBasis:'',provenance:null,review:'',legal:null,legalApproval:'',auditHistory:[]};
  if(raw.schema!=='fp360.programming.v1')throw Error('Modelo de programación no compatible.');
  const safe=(v,max)=>{if(typeof v!=='string'||v.length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v))throw Error('Texto de programación no válido.');return v.trim();};
  const fields=(v,allowed,max)=>{if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!allowed.some(([id])=>id===k)))throw Error('Campos de programación no admitidos.');return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,safe(x,max)]));};
  const facts=fields(raw.facts||{},programmingManualFields,16000),narrative=fields(raw.narrative||{},programmingAiFields,12000);
  const digest=x=>{if(typeof x!=='string'||(x&&!/^[a-f0-9]{64}$/.test(x)))throw Error('Huella de programación inválida.');return x;};
  let provenance=null;if(raw.provenance){const p=raw.provenance;if(!['manual','api','teacher'].includes(p.method))throw Error('Procedencia inválida.');provenance={method:p.method,provider:safe(p.provider||'',100),model:safe(p.model||'',100)};}
- return {schema:raw.schema,facts,narrative,narrativeBasis:digest(raw.narrativeBasis||''),provenance,review:digest(raw.review||''),legal:normalizeLegalSnapshot(raw.legal),legalApproval:digest(raw.legalApproval||'')};
+ return {schema:raw.schema,facts,narrative,narrativeBasis:digest(raw.narrativeBasis||''),provenance,review:digest(raw.review||''),legal:normalizeLegalSnapshot(raw.legal),legalApproval:digest(raw.legalApproval||''),auditHistory:normalizeProgrammingAuditHistory(raw.auditHistory)};
 }
 export function programmingContext(m,record){
  const p=normalizeProgramming(m.programming);
@@ -870,6 +870,31 @@ export function acceptProgrammingNarrative(raw,previous,basis,provenance){
  const value=typeof raw==='string'?JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/i,'').replace(/\s*\x60\x60\x60$/,'')):raw;
  if(value?.schema!=='fp360.programming.narrative.v1'||Object.keys(value).length!==2||!value.sections||Object.keys(value.sections).length!==programmingAiFields.length||programmingAiFields.some(([id])=>typeof value.sections[id]!=='string'||!value.sections[id].trim()))throw Error('La respuesta debe contener exactamente los seis apartados narrativos.');
  return normalizeProgramming({...normalizeProgramming(previous),narrative:value.sections,narrativeBasis:basis,provenance,review:''});
+}
+// Audit decisions are bound to an immutable input/result fingerprint. Errors cannot be waived.
+export function normalizeProgrammingAuditHistory(raw){
+ if(raw==null)return [];
+ if(!Array.isArray(raw)||raw.length>200)throw Error('Historial de auditoría inválido (máximo 200 rondas).');
+ const seen=new Set(),validText=(x,max)=>typeof x==='string'&&x.trim()&&x.length<=max;
+ return raw.map(r=>{
+  if(!r||!(/^[a-f0-9]{64}$/.test(r.basis))||seen.has(r.basis)||!Number.isFinite(Date.parse(r.at))||!Array.isArray(r.errors)||!Array.isArray(r.warnings)||r.errors.length>2000||r.warnings.length>2000||!r.errors.every(x=>validText(x,4000))||!r.warnings.every(x=>validText(x,4000))||new Set(r.warnings).size!==r.warnings.length||!Array.isArray(r.decisions)||r.decisions.length>r.warnings.length)throw Error('Ronda de auditoría inválida.');
+  seen.add(r.basis);const decided=new Set();
+  const decisions=r.decisions.map(d=>{
+   if(!d||!r.warnings.includes(d.warning)||decided.has(d.warning)||!validText(d.reason,2000)||!Number.isFinite(Date.parse(d.at)))throw Error('Justificación de auditoría inválida.');
+   decided.add(d.warning);return {warning:d.warning,reason:d.reason.trim(),at:d.at};
+  });
+  return {basis:r.basis,at:r.at,errors:[...r.errors],warnings:[...r.warnings],decisions};
+ });
+}
+export function recordProgrammingAudit(previous,report,at=new Date().toISOString()){
+ const p=normalizeProgramming(previous);
+ if(p.auditHistory.some(r=>r.basis===report.auditBasis))return p;
+ return normalizeProgramming({...p,review:'',auditHistory:[...p.auditHistory,{basis:report.auditBasis,at,errors:report.errors,warnings:report.warnings,decisions:[]}]});
+}
+export function decideProgrammingWarning(previous,report,warning,reason,at=new Date().toISOString()){
+ if(!report.warnings.includes(warning)||typeof reason!=='string'||!reason.trim()||reason.length>2000)throw Error('Solo se puede justificar un aviso actual con una razón concreta.');
+ const p=recordProgrammingAudit(previous,report,at);
+ return normalizeProgramming({...p,review:'',auditHistory:p.auditHistory.map(r=>r.basis!==report.auditBasis?r:{...r,decisions:[...r.decisions.filter(d=>d.warning!==warning),{warning,reason:reason.trim(),at}]})});
 }
 export async function inspectProgramming(m,record,validateEditorial){
  const p=normalizeProgramming(m.programming),ctx=programmingContext(m,record),basis=await hash(ctx),errors=[],warnings=[];
@@ -918,8 +943,12 @@ export async function inspectProgramming(m,record,validateEditorial){
   units.push({id:u.id,title:u.unit,hours:u.hours,curriculum:u.curriculum,contents:u.contents,scenario:u.scenario,materials:r.tasks.map(t=>({id:t.id,title:t.title,version:t.record?.id||'',stamp:t.stamp,approved:t.approved})),design:wanted.find(t=>t.id==='unit_plan')?.record?.doc||null,instruments:wanted.filter(t=>t.id!=='unit_plan').map(t=>({type:t.id,version:t.record?.id||'',title:t.record?.doc.title||'',approved:t.approved,stamp:t.stamp,policy:t.id==='exam'?t.record?.doc.policy||null:null,criteria:t.id==='exam'?t.record?.doc.criteria||[]:t.record?.doc.outcomes||[],items:t.id==='exam'?t.record?.doc.questions?.length??0:t.record?.doc.activities?.length??0}))});
  }
  warnings.push('La revisión estructural no certifica la vigencia legal ni la calidad pedagógica. Contraste docente e institucional obligatorio.');
- const stamp=await hash([ctx,p.narrative,p.narrativeBasis,units,errors,warnings]);
- return {schema:'fp360.programming.report.v1',context:ctx,narrative:p.narrative,units,errors:[...new Set(errors)],warnings:[...new Set(warnings)],stamp,approved:!errors.length&&p.review===stamp};
+ const uniqueErrors=[...new Set(errors)],uniqueWarnings=[...new Set(warnings)];
+ const auditBasis=await hash([ctx,p.narrative,p.narrativeBasis,units,uniqueErrors,uniqueWarnings]);
+ const round=p.auditHistory.find(r=>r.basis===auditBasis&&JSON.stringify(r.errors)===JSON.stringify(uniqueErrors)&&JSON.stringify(r.warnings)===JSON.stringify(uniqueWarnings));
+ const decisions=round?.decisions||[],pendingWarnings=uniqueWarnings.filter(w=>!decisions.some(d=>d.warning===w));
+ const stamp=await hash([auditBasis,decisions]);
+ return {schema:'fp360.programming.report.v1',context:ctx,narrative:p.narrative,units,errors:uniqueErrors,warnings:uniqueWarnings,auditBasis,decisions,pendingWarnings,history:p.auditHistory,stamp,approved:!uniqueErrors.length&&!pendingWarnings.length&&p.review===stamp};
 }
 export function programmingHtml(report){
  const e=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -938,7 +967,7 @@ export function programmingHtml(report){
  section('3. Módulo profesional',sub('3.1 Datos identificativos',c.family+' · '+c.cycle+' · '+c.code+' · '+c.module+' · '+c.year+' · '+f.hours+' horas · '+f.weekly)+sub('3.2 Competencias y cualificaciones profesionales',f.competences)+sub('3.3 Objetivos del título y módulo',f.objectives)+'<h3>3.4 Resultados de aprendizaje y criterios de evaluación</h3>'+table(['RA','Texto literal','CE','Texto literal'],(c.official?.outcomes||[]).flatMap(r=>r.criteria.map(q=>[r.id,r.text,q.id,q.text])))+'<h3>3.5 Contenidos</h3>'+para((c.official?.contents||[]).join('\n'))+'<h3>3.6 Distribución y diseño de unidades didácticas</h3>'+table(['Unidad','Horas','RA / CE'],report.units.map(u=>[u.title,u.hours,(u.curriculum?.outcomes||[]).map(r=>r.id+': '+r.criteria.map(q=>q.id).join(', ')).join('; ')]))+report.units.map(u=>'<h3>'+e(u.title)+'</h3>'+sub('Contenidos',u.contents)+sub('Supuesto profesional',u.scenario)+design(u.design)).join(''))+
  section('4. Metodología',sub('4.1 Principios',n.methodPrinciples)+sub('4.2 Estructura',n.method)+sub('4.3 Interdisciplinariedad',n.interdisciplinary)+sub('4.4 Atención a la diversidad',n.diversity)+sub('4.5 Recursos y materiales',f.resources)+sub('4.6 Actividades extraescolares y complementarias',f.activities))+
  section('5. Evaluación',sub('5.1 Sesiones',f.sessions)+'<h3>5.2 Calificación: matriz real de evaluación</h3>'+grading+report.units.map(u=>'<h4>'+e(u.title)+'</h4>'+table(['Instrumento','Versión','Elementos','Revisado'],u.instruments.map(i=>[i.type,i.version,i.items,i.approved?'Sí':'No']))+u.instruments.filter(i=>i.policy).map(i=>para('Política de la prueba: '+JSON.stringify(i.policy))).join('')).join('')+sub('5.3 Promoción',f.promotion)+sub('5.4 Acceso y plan de FEOE',f.feoe)+sub('5.5 Asistencia',f.attendance)+sub('5.6 Recuperación y 5.7 pruebas extraordinarias',f.extraordinary))+
- section('Anexo. Control de coherencia',para(report.errors.length?report.errors.join('\n'):'Sin errores estructurales detectados.')+para(report.warnings.join('\n'))+para('Huella de revisión: '+report.stamp))+'</body></html>';
+ section('Anexo. Control de coherencia',para(report.errors.length?report.errors.join('\n'):'Sin errores estructurales detectados.')+para(report.warnings.join('\n'))+table(['Aviso revisado','Justificación docente','Fecha'],(report.decisions||[]).map(d=>[d.warning,d.reason,d.at]))+para('Avisos pendientes: '+(report.pendingWarnings||[]).length)+para('Huella de revisión: '+report.stamp))+'</body></html>';
 }
 
 
