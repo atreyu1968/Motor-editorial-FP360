@@ -61,7 +61,7 @@ export function parseProposal(raw,bindings){
 export function teacherDecision(doc,version,evidence,manual,binding,proposal,points,comment,provenance){
  if(binding.ref!==proposal.ref||!binding.levels.includes(proposal.points)||!binding.levels.includes(points))fail('Nivel no permitido.');
  text(comment,2000);
- if(!provenance||!['api','manual'].includes(provenance.method)||!['OpenAI','Gemini','DeepSeek','Anthropic','Otro'].includes(provenance.provider))fail('Procedencia no válida.');
+ if(!provenance||!['api','manual'].includes(provenance.method)||!['OpenAI','Gemini','DeepSeek','Anthropic','Qwen','Kimi','Otro'].includes(provenance.provider))fail('Procedencia no válida.');
  text(provenance.model,100);text(provenance.at,40);
  if(!Number.isFinite(Date.parse(provenance.at)))fail('Fecha inválida.');
  const updated=Object.fromEntries([...Object.entries(manual),[binding.id,{points,comment}]]);
