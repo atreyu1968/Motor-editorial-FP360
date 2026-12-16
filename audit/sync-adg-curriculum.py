@@ -24,6 +24,14 @@ CYCLES=[
  ("af","CFGS Administración y Finanzas",[(f"{n:04d}","af") for n in range(647,658)]+COMMON_GS),
  ("ad","CFGS Asistencia a la Dirección",[(f"{n:04d}","ad") for n in [647,648,649,650,651,661,662,663,664,180]]+COMMON_GS),
 ]
+# Reference distribution: Resolution of 30 October 2024 (BOC 13 November).
+# Annual module hours are not unit hours; subsequent amendments must be checked.
+DISTRIBUTION={
+ "gb": [{3001:236,3003:236,3006:66},{3002:302,3005:66,3004:203,3159:66,3160:66}],
+ "gm": [{437:173,438:173,439:96,440:206,441:96,156:96,1664:64,1709:96},{442:170,443:202,446:170,448:170,1708:32,1710:96,1713:64}],
+ "af": [{647:138,648:64,649:170,650:202,651:170,179:96,1665:64,1709:96},{652:138,653:138,654:138,655:138,656:160,1708:32,1710:96,657:64}],
+ "ad": [{647:138,648:64,649:170,650:202,651:170,179:96,1665:64,1709:96},{661:205,662:238,663:173,180:96,1708:32,1710:96,664:64}],
+}
 class Blocks(HTMLParser):
  def __init__(self):
   super().__init__(convert_charrefs=True); self.tag=None; self.buf=[]; self.rows=[]
@@ -71,7 +79,12 @@ def parse_module(rows,code):
     if int(r[1])!=len(outcomes)+1:raise ValueError(f"{code}: secuencia RA no consecutiva")
     outcomes.append({"id":"RA"+r[1],"text":CE_HEADER.sub("",r[2]).strip(),"criteria":[]})
    elif c and outcomes:
-    r=outcomes[-1];r["criteria"].append({"id":r["id"]+"."+c[1].lower(),"text":c[2].strip()})
+    r=outcomes[-1];cid=r["id"]+"."+c[1].lower()
+    # RD 499/2024 prints two a) criteria in RA5 of 1713. Keep both
+    # literal texts; suffix the second identifier solely for internal selection.
+    if code=="1713" and cid=="RA5.a" and any(x["id"]==cid for x in r["criteria"]) and c[2].startswith("Se ha transmitido información verbal"):
+     cid="RA5.a-2"
+    r["criteria"].append({"id":cid,"text":c[2].strip()})
    elif CE_HEADER.fullmatch(line) or not outcomes:continue
    else:
     # Unknown block after RA is not silently discarded: stop only if final RA has CE,
@@ -120,6 +133,11 @@ def main():
   for code,source in spec:
    item=parse_module(pages[source],code);item["source"]=provenance[source]["url"]
    if code=="0441" and (len(item["outcomes"])!=5 or sum(len(r["criteria"]) for r in item["outcomes"])!=41):raise ValueError("0441: RA/CE no coinciden con la comprobación de referencia 5/41")
+   for year,distribution in enumerate(DISTRIBUTION[key],1):
+    if int(code) in distribution:
+     item["year"]=f"{year}.º";item["hoursAnnual"]=distribution[int(code)]
+   if "hoursAnnual" not in item:raise ValueError(f"{key}/{code}: falta distribución de referencia")
+   if code=="1713":item["note"]="El BOE imprime dos criterios a) en RA5; RA5.a-2 identifica internamente el segundo sin alterar su texto."
    modules.append(item)
   cycles.append({"id":key,"title":title,"modules":modules})
  catalog={"schema":"fp360.curriculum.adg.v1","family":"Administración y Gestión","retrieved":datetime.date.today().isoformat(),"scope":"Enseñanzas mínimas estatales; contrastar concreción autonómica y programación","regional":CANARIAS,"sources":provenance,"cycles":cycles}
