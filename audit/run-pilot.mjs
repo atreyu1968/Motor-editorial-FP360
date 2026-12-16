@@ -186,6 +186,22 @@ try{
  assert.equal(await page.locator('#moduleTeacher').isDisabled(),true);
  await page.screenshot({path:path.join(out,'control-modulo.png'),fullPage:true});
  checks.push('Control del módulo: todas las unidades, navegación, informe reservado e inmutabilidad');
+ const expectedStep=await page.evaluate(async()=>window.FP360PRODUCTION.nextModuleAction(M(),await window.FP360PRODUCTION.inspectModuleProduction(M(),validateEditorial)));
+ if(['context','selection','identity'].includes(expectedStep.kind)){
+  await page.waitForFunction(()=>!document.getElementById('moduleNext').disabled);
+  assert.match(await page.locator('#moduleNextLabel').innerText(),/ · /);
+  const old=await page.evaluate(()=>JSON.stringify(M().units.map(u=>u.production)));
+  const accept=d=>d.accept();page.on('dialog',accept);
+  try{
+   await page.locator('#moduleNext').click();
+   await page.waitForFunction(id=>U().id===id,expectedStep.unitId);
+   await page.waitForFunction(()=>activeWorkspace!=='production');
+  }finally{page.off('dialog',accept);}
+  assert.equal(await page.evaluate(()=>JSON.stringify(M().units.map(u=>u.production))),old);
+  assert.ok(['unit','module','materials','identity'].includes(await page.evaluate(()=>activeWorkspace)));
+  checks.push('Asistente del módulo: abre primera unidad pendiente sin modificar revisiones');
+ }
+
 
 
 
