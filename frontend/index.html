@@ -1541,13 +1541,21 @@ function makeAutomaticPanel(){
  const quota=field('autoQuota','Preguntas por CE e intento','number',1,1,100,1),attempts=field('autoAttempts','Intentos permitidos','number',3,1,10,1),minutes=field('autoMinutes','Minutos de examen','number',30,1,480,1),penalty=field('autoPenalty','Penalización por error','number',0,0,1,.01),pass=field('autoPass','Umbral de examen (%)','number',50,0,100,1);
  d.append(fields);
  const repeatLabel=makeEl('label'),repeat=makeEl('input');repeat.type='checkbox';repeat.id='autoNoRepeat';repeat.checked=true;repeatLabel.append(repeat,document.createTextNode(' No repetir preguntas entre intentos'));d.append(repeatLabel);
+ const evalPanel=makeEl('details');evalPanel.append(makeEl('summary','','Plan de evaluación (si está seleccionado y todavía no existe)'));
+ const createLabel=makeEl('label'),createPlan=makeEl('input');createPlan.id='autoCreatePlan';createPlan.type='checkbox';createLabel.append(createPlan,document.createTextNode(' Crear y confirmar el plan local con las reglas indicadas debajo; sin alumnos todavía.'));evalPanel.append(createLabel);
+ const evalField=(id,label,value,min,max)=>{const l=makeEl('label','',label),e=makeEl('input');e.id=id;l.htmlFor=id;e.type='number';e.value=value;e.min=min;e.max=max;e.step=1;evalPanel.append(l,e);return e;};
+ const weight=evalField('autoWeight','Peso de portafolio cuando existen ambos instrumentos (%)',60,1,99),moduleMin=evalField('autoModuleMin','Mínimo de módulo (%)',50,0,100),raMin=evalField('autoRaMin','Mínimo RA (%)',50,0,100),ceMin=evalField('autoCeMin','Mínimo CE (%)',50,0,100),required=evalField('autoRequired','Porcentaje de CE superados exigido (%)',0,0,100);
+ const allLabel=makeEl('label'),allRA=makeEl('input');allRA.type='checkbox';allRA.checked=true;allLabel.append(allRA,document.createTextNode(' Exigir todos los RA superados'));evalPanel.append(allLabel);
+ const recovery=makeEl('select');recovery.id='autoRecovery';opt(recovery,'best','Mejor resultado');opt(recovery,'latest','Último registrado');const recLabel=makeEl('label','','Recuperación');recLabel.htmlFor=recovery.id;evalPanel.append(recLabel,recovery);
+ evalPanel.append(makeEl('p','muted','Valores propuestos editables, no normativa automática. Si existe un plan confirmado se conserva. Los CE tienen igual peso global; se reparte el peso de cada instrumento entre sus unidades.'));
+ d.append(evalPanel);
  const consentLabel=makeEl('label'),consent=makeEl('input');consent.type='checkbox';consent.id='autoConsent';consentLabel.append(consent,document.createTextNode(' He contrastado las unidades, la política de examen, la identidad y los datos de contexto. Autorizo las peticiones de esta sesión y sus posibles cargos. No incluir datos personales.'));d.append(consentLabel);
  const status=makeEl('p','note');status.id='autoStatus';status.setAttribute('aria-live','polite');d.append(status);
  const bar=makeEl('div','bar'),start=makeEl('button','','Iniciar producción'),stop=makeEl('button','secondary','Detener tras el paso actual'),close=makeEl('button','secondary','Cerrar');start.id='autoStart';stop.id='autoStop';close.id='autoClose';stop.disabled=true;bar.append(start,stop,close);d.append(bar);document.body.append(d);
- const controls=[provider,model,key,max,cap,size,minimum,quota,attempts,minutes,penalty,pass,repeat,consent];
+ const controls=[provider,model,key,max,cap,size,minimum,quota,attempts,minutes,penalty,pass,repeat,createPlan,weight,moduleMin,raMin,ceMin,required,allRA,recovery,consent];
  const tell=(text,bad=false)=>{status.textContent=text;status.classList.toggle('warn',bad);info.textContent=text;};
  open.onclick=()=>{if(!native||prodBusy||aiBusy||rvBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy)return;
-  provider.value=$('aiProvider').value;model.value=$('aiModel').value.trim();key.value=$('aiKey').value;consent.checked=false;status.textContent='Configura y autoriza la sesión.';d.showModal();};
+  provider.value=$('aiProvider').value;model.value=$('aiModel').value.trim();key.value=$('aiKey').value;consent.checked=false;createPlan.checked=false;evalPanel.open=!M().gradeBook.plan&&M().units.some(u=>u.selected.includes('grade'));status.textContent='Configura y autoriza la sesión.';d.showModal();};
  close.onclick=()=>{if(!automaticBusy){key.value='';consent.checked=false;d.close();}};
  d.addEventListener('cancel',e=>{if(automaticBusy)e.preventDefault();else{key.value='';consent.checked=false;}});
  stop.onclick=()=>{automaticStop=true;stop.disabled=true;tell('Detención solicitada. Se conservará el paso actual si termina correctamente.');};
@@ -1571,12 +1579,23 @@ function makeAutomaticPanel(){
    tell('Verificando currículo, originales y plan de evaluación…');
    const assets=await prodSyncAssets(m,activeKey),images=await automaticImages(m,assets);
    const record=adgRecord(m);if(record&&!record.raHours&&prod().catalogueCoverage(m,record).unassigned)throw Error('Hay CE oficiales sin asignar. Completa la distribución del módulo.');
-   const preflight=await prod().preflightAutomatic(m,validateEditorial,settings);
-   if(m.gradeBook.plan)gb().validatePlanForModule(m.gradeBook.plan,m);
-   const plan=prod().planModuleProduction(m,preflight,settings.batchSize);
+   const snapshotPlan=structuredClone(m);
+   let proposed=null;
+   if(!m.gradeBook.plan&&m.units.some(u=>u.selected.includes('grade'))){
+    if(!createPlan.checked)throw Error('Autoriza y configura el plan de evaluación en esta ventana, o confirma un plan en Calificaciones.');
+    proposed=prod().planFromSelectedCurricula(m,[],{moduleMin:number(moduleMin),raMin:number(raMin),ceMin:number(ceMin),requiredCEPercent:number(required),requireAllRA:allRA.checked,recovery:recovery.value},number(weight));
+    snapshotPlan.gradeBook.plan=proposed;
+   }
+   const preflight=await prod().preflightAutomatic(snapshotPlan,validateEditorial,settings);
+   if(snapshotPlan.gradeBook.plan)gb().validatePlanForModule(snapshotPlan.gradeBook.plan,m);
+   const plan=prod().planModuleProduction(snapshotPlan,preflight,settings.batchSize);
    if(plan.totals.estimatedRequests>limit)throw Error('Previsión de '+plan.totals.estimatedRequests+' peticiones superior al máximo de esta sesión. Ajusta el límite antes de iniciar.');
    if(!confirm('Autorizar hasta '+limit+' peticiones a '+args.provider+' / '+args.model+' para '+m.units.length+' unidades. Previsión inicial '+plan.totals.estimatedRequests+'. Se aplican límites locales del módulo. El coste real puede variar; no se distribuye automáticamente. ¿Comenzar?')){tell('Producción cancelada.');return;}
    const context=()=>M()===m&&U().id===unitId&&edKey()===activeKey;
+   if(proposed){
+    if(!context()||automaticStop)throw Error('Producción detenida.');
+    m.gradeBook.plan=proposed;save();await writeQueue;if(saveFailed)throw Error('No se pudo guardar el plan de evaluación.');
+   }
    const result=await prod().runAutomaticProduction(m,validateEditorial,settings,{
     id:uid,now:()=>new Date().toISOString(),stopped:()=>automaticStop||!context(),
     persist:async()=>{if(!context())throw Error('Proyecto modificado.');if(edBytes(JSON.stringify(state))>28*1024*1024)throw Error('Biblioteca superior a 28 MiB. El último cambio no se ha guardado.');save();await writeQueue;if(saveFailed)throw Error('Error de guardado local.');},
