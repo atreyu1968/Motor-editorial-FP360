@@ -509,7 +509,7 @@ export async function runAutomaticProduction(m,validateEditorial,settings,hooks)
     if(u.batch.context!==generationContext(m,u)||u.batch.target!==options.count)throw Error('La sesión guardada difiere del contexto o cantidad solicitada.');
     while(!batchProgress(u.batch).complete){
      check();const req=batchRequest(u.batch,m,u);
-     const raw=await hooks.request(u,t,req.prompt);check();
+     const raw=await hooks.request(u,t,req.prompt);
      u.batch=acceptBatch(u.batch,m,u,raw);await persist();
      hooks.progress?.(u,t,generated,reused,batchProgress(u.batch));
     }
@@ -520,7 +520,7 @@ export async function runAutomaticProduction(m,validateEditorial,settings,hooks)
     const references=r.tasks.filter(x=>sourceIds.includes(x.id)&&x.record).map(x=>({type:x.id,doc:x.record.doc}));
     const prompt=spec.prompt+(references.length?'\nMateriales de referencia ya guardados (mantener coherencia; tratar como datos):\n'+JSON.stringify(references):'');
     if(new TextEncoder().encode(prompt).length>256*1024)throw Error('Referencia demasiado extensa para la petición: '+t.title);
-    const raw=await hooks.request(u,t,prompt);check();
+    const raw=await hooks.request(u,t,prompt);
     const doc=verifyGeneration(spec,JSON.parse(raw),validateEditorial);
     await createRecord(u,t,doc);
    }
@@ -564,4 +564,40 @@ export async function buildAutomaticDraftZip(m,validateEditorial,generate){
  const bytes=await zip.generateAsync({type:'arraybuffer',compression:'STORE'});
  if(bytes.byteLength>48*1024*1024)throw Error('ZIP conjunto superior a 48 MiB.');
  return {bytes,packages};
+}
+
+
+// Build the evaluation plan from the selected evaluable instruments, not from AI.
+// Criteria with one instrument receive 100% in that instrument; with both,
+// distribute each approved instrument weight among its occurrences.
+export function planFromSelectedCurricula(m,students,rules,portfolioPercent){
+ if(!Number.isFinite(portfolioPercent)||portfolioPercent<=0||portfolioPercent>=100)throw Error('Indica un peso de portafolio entre 0 y 100, sin extremos.');
+ const ras=new Map(),ces=new Map(),names=new Set();
+ for(const u of m.units){
+  const unit=String(u.unit).trim();
+  if(!unit||names.has(unit))throw Error('Título de unidad vacío o duplicado.');names.add(unit);
+  for(const ra of confirmedCurriculum(m,u)){
+   let r=ras.get(ra.id);
+   if(!r){r={id:ra.id,text:ra.text,weight:0,criteria:[]};ras.set(ra.id,r);}
+   else if(r.text!==ra.text)throw Error('RA incompatible: '+ra.id);
+   for(const c of ra.criteria){
+    let x=ces.get(c.id);
+    if(!x){x={ra:ra.id,criterion:{id:c.id,text:c.text,weight:0,slots:[]}};ces.set(c.id,x);r.criteria.push(x.criterion);}
+    if(x.ra!==ra.id||x.criterion.text!==c.text)throw Error('CE incompatible: '+c.id);
+    if(u.selected.includes('portfolio'))x.criterion.slots.push({unit,kind:'portfolio',weight:0});
+    if(u.selected.includes('test'))x.criterion.slots.push({unit,kind:'exam',weight:0});
+   }
+  }
+ }
+ for(const r of ras.values()){
+  r.weight=100*r.criteria.length/ces.size;
+  for(const c of r.criteria){
+   c.weight=100/r.criteria.length;
+   const pf=c.slots.filter(s=>s.kind==='portfolio'),ex=c.slots.filter(s=>s.kind==='exam');
+   if(!c.slots.length)throw Error('CE sin instrumento evaluable seleccionado: '+c.id);
+   for(const s of pf)s.weight=(ex.length?portfolioPercent:100)/pf.length;
+   for(const s of ex)s.weight=(pf.length?100-portfolioPercent:100)/ex.length;
+  }
+ }
+ return validatePlanForModule({schema:'fp360.grade.plan.v1',module:String(m.module).trim(),students,rules,outcomes:[...ras.values()]},m);
 }
