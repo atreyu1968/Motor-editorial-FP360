@@ -1251,7 +1251,7 @@ async function runModuleControl(seq){
   const nextButton=$('moduleNext'),nextLabel=$('moduleNextLabel');
   if(reports.length===snapshot.units.length){
    const next=prod().nextModuleAction(snapshot,reports);
-   nextLabel.textContent=(next.unit?next.unit+' · ':'')+next.label;
+   nextLabel.textContent=(next.unitId?(next.unit||'Unidad sin nombre')+' · ':'')+next.label;
    nextButton.disabled=next.kind==='complete'||prodBusy;
    nextButton.onclick=()=>{if(current())continueModuleProduction(mid);};
   }else{nextLabel.textContent='Corrige las unidades con errores de lectura antes de continuar.';nextButton.disabled=true;}
