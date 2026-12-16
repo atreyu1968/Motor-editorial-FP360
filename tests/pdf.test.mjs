@@ -29,3 +29,15 @@ test('Bloquea edición sin activos y símbolos incompatibles; respeta mínimos',
  assert.equal(layoutOptions({cell:0,cellV:0,boxPad:0}).cell,3);
  assert.equal(layoutOptions({cell:0,cellV:0,boxPad:0}).box,4);
 });
+
+test('Portada A4 al 100 % y franjas a ancho completo, sin heredar márgenes',()=>{
+ const img={data:'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAABf/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJcAkJf/2Q==',width:16,height:16};
+ const r=generatePdf(fixture,{margin:35,vertical:40},{roles:{cover:img,header:img,footer:img}},{reviewedProgramming:true});
+ assert.deepEqual(r.bleed[0],{page:1,role:'cover',x:0,y:0,width:210,height:297,mode:'cover'});
+ assert.equal(r.bleed.length,1+2*(r.pages-1));
+ for(let page=2;page<=r.pages;page++){
+  assert.deepEqual(r.bleed.find(b=>b.page===page&&b.role==='header'),{page,role:'header',x:0,y:0,width:210,height:15,mode:'cover'});
+  assert.deepEqual(r.bleed.find(b=>b.page===page&&b.role==='footer'),{page,role:'footer',x:0,y:285,width:210,height:12,mode:'cover'});
+ }
+ assert.ok(r.audit.every(b=>b.x>=35&&b.x+b.width<=175.001));
+});
