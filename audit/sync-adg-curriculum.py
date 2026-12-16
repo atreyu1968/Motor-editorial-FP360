@@ -13,13 +13,16 @@ SOURCES={
  "gb":"BOE-A-2014-2360","gm":"BOE-A-2009-19148",
  "af":"BOE-A-2011-19533","ad":"BOE-A-2011-19531",
  "common":"BOE-A-2023-16889","gbproject":"BOE-A-2024-10683","gmproject":"BOE-A-2024-10684",
+ "can2025":"https://www.gobiernodecanarias.org/boc/2025/091/1728.html",
+ "can2026":"https://www.gobiernodecanarias.org/boc/2026/043/703.html",
+ "opt2025":"BOE-A-2025-14430",
 }
 # Current professional modules. General education areas of GB and optatives
 # require separate curricular structures; they are not fabricated as RA.
-COMMON_GM=[("0156","common"),("1664","common"),("1709","common"),("1710","common"),("1708","common"),("1713","gmproject")]
+COMMON_GM=[("0156","common"),("1664","common"),("1709","common"),("1710","common"),("1708","common"),("1713","can2025")]
 COMMON_GS=[("0179","common"),("1665","common"),("1709","common"),("1710","common"),("1708","common")]
 CYCLES=[
- ("gb","CFGB Servicios Administrativos",[(f"{n:04d}","gb") for n in range(3001,3007)]+[("3159","common"),("3160","gbproject")]),
+ ("gb","CFGB Servicios Administrativos",[(f"{n:04d}","gb") for n in range(3001,3007)]+[("3159","can2025"),("3160","can2025")]),
  ("gm","CFGM Gestión Administrativa",[(f"{n:04d}","gm") for n in [437,438,439,440,441,442,443,446,448]]+COMMON_GM),
  ("af","CFGS Administración y Finanzas",[(f"{n:04d}","af") for n in range(647,658)]+COMMON_GS),
  ("ad","CFGS Asistencia a la Dirección",[(f"{n:04d}","ad") for n in [647,648,649,650,651,661,662,663,664,180]]+COMMON_GS),
@@ -53,22 +56,27 @@ class Blocks(HTMLParser):
    else:self.rows.append(t)
   self.tag=None;self.buf=[]
 
-CODE=re.compile(r"^C[oó]digo\s*:\s*(\d{4})\.?$",re.I)
+CODE=re.compile(r"^C[oó]digo\s*:\s*((?:CAN-)?\d{4})\.?$",re.I)
 TITLE=re.compile(r"^M[oó]dulo profesional\s*:\s*(.+?)\.?$",re.I)
 RA=re.compile(r"^(\d{1,2})(?:\.|(?=\s))\s*(.+)")
 CE=re.compile(r"^([a-zñ])\)\s*(.+)",re.I)
 RA_HEADER=re.compile(r"^Resultados de aprendizaje y criterios de evaluaci[oó]n[.:]?$",re.I)
 CE_HEADER=re.compile(r"\s*Criterios de evaluaci[oó]n\s*:\s*$",re.I)
-STOP=re.compile(r"^(?:Duraci[oó]n\s*:|Contenidos(?:\s+b[aá]sicos)?\s*[:.]?$|Orientaciones pedag[oó]gicas|M[oó]dulo profesional\s*:|Equivalencia en cr[eé]ditos|ANEXO\b|Espacios y equipamientos)",re.I)
+STOP=re.compile(r"^(?:CURR[IÍ]CULO B[AÁ]SICO DEL M[ÓO]DULO|\d{1,2}\.\s+.+\(\d{4}\)\.?$|Duraci[oó]n\s*:|Contenidos(?:\s+b[aá]sicos)?\s*[:.]?$|Orientaciones pedag[oó]gicas|M[oó]dulo profesional\s*:|Equivalencia en cr[eé]ditos|ANEXO\b|Espacios y equipamientos)",re.I)
 def parse_module(rows,code):
+ if code=="PSL":
+  # This regional module is published without a numeric code in Annex V.
+  idx=next(i for i,t in enumerate(rows) if TITLE.fullmatch(t) and TITLE.fullmatch(t)[1].lower()=="prevención y salud laboral")
+  end=next((i for i in range(idx+1,len(rows)) if STOP.match(rows[i]) and rows[i].upper().startswith("CURRÍCULO BÁSICO DEL")),len(rows))
+  rows=rows[idx:end];rows.insert(1,"Código: PSL")
  candidates=[]
  for i,s in enumerate(rows):
   c=CODE.fullmatch(s)
-  if not c or c[1]!=code:continue
+  if (not c or c[1]!=code) and not (code=="PSL" and s=="Código: PSL"):continue
   title=next((TITLE.fullmatch(x)[1] for x in reversed(rows[max(0,i-8):i]) if TITLE.fullmatch(x)),None)
   if not title and code in {"3160","1713"}:title={"3160":"Proyecto intermodular de aprendizaje colaborativo","1713":"Proyecto intermodular"}[code]
   if not title:continue
-  head=next((j for j in range(i+1,min(i+12,len(rows))) if RA_HEADER.fullmatch(rows[j])),None)
+  head=next((j for j in range(i+1,min(i+30,len(rows))) if RA_HEADER.fullmatch(rows[j])),None)
   if head is None:continue
   outcomes=[];contents=[];end=head+1
   for j in range(head+1,len(rows)):
@@ -86,6 +94,8 @@ def parse_module(rows,code):
      cid="RA5.a-2"
     r["criteria"].append({"id":cid,"text":c[2].strip()})
    elif CE_HEADER.fullmatch(line) or not outcomes:continue
+   elif line.startswith(("- ","– ","• ")) and outcomes[-1]["criteria"]:
+    outcomes[-1]["criteria"][-1]["text"]+=" "+line
    else:
     # Unknown block after RA is not silently discarded: stop only if final RA has CE,
     # and fail when another numbered result/criterion follows before a known boundary.
@@ -114,9 +124,9 @@ def main():
  ap=argparse.ArgumentParser();ap.add_argument("--out",default="frontend/curriculum-adg.js");ap.add_argument("--cache",type=Path);args=ap.parse_args()
  pages={};provenance={}
  for key,ident in SOURCES.items():
-  url=("https://www.boe.es/buscar/doc.php?id="+ident if key in {"gb","gbproject","gmproject"} else BOE+ident+"&tn=1")
+  url=ident if ident.startswith("https://") else ("https://www.boe.es/buscar/doc.php?id="+ident if key in {"gb","gbproject","gmproject","opt2025"} else BOE+ident+"&tn=1")
   if args.cache:
-   raw=(args.cache/(ident+".html")).read_bytes()
+   raw=(args.cache/((key if ident.startswith("https://") else ident)+".html")).read_bytes()
   else:
    req=urllib.request.Request(url,headers={"User-Agent":"MotorEditorialFP360/0.28 (public legislation curriculum catalogue)"})
    with urllib.request.urlopen(req,timeout=60) as r:raw=r.read(30*1024*1024+1)
@@ -140,8 +150,32 @@ def main():
    if "hoursAnnual" not in item:raise ValueError(f"{key}/{code}: falta distribución de referencia")
    if code=="1713" and any(c["id"]=="RA5.a-2" for r in item["outcomes"] for c in r["criteria"]):item["note"]="El BOE imprime dos criterios a) en RA5; RA5.a-2 identifica internamente el segundo sin alterar su texto."
    modules.append(item)
+  # Regional optional modules: Annex II, III and IV, BOC 04/03/2026.
+  if key=="gb":
+   item=parse_module(pages["can2025"],"PSL")
+   item.update(source=provenance["can2025"]["url"],year="1.º",hoursAnnual=33,note="PSL: identificador interno; el currículo autonómico no indica código numérico.")
+   modules.append(item)
+  else:
+   existing={m["code"] for m in modules}
+   for code,source,hours in [
+     ("0652","af",[34,24,24,56]),("0653","af",[25,30,30,14,25,14]),
+     ("0662","ad",[15,15,50,80,78]),("0663","ad",[30,51,35,35,20])]:
+    if code in existing:continue
+    item=parse_module(pages[source],code)
+    if len(item["outcomes"])!=len(hours):raise ValueError(f"{code}: RA de optativa no coinciden con anexo II")
+    item.update(code="CAN-"+code+"A",source=provenance[source]["url"],regionalSource=provenance["can2026"]["url"],year="2.º",hoursAnnual=96,optional=True,raHours=dict(zip([r["id"] for r in item["outcomes"]],hours)),note="Optativa de selección parcial de RA. Configurar 96 horas con los RA elegidos por el departamento; no impartir todos los RA de origen.")
+    modules.append(item)
+   if key in {"gm","ad"}:
+    code={"gm":"1820","ad":"1822"}[key]
+    item=parse_module(pages["opt2025"],code)
+    item.update(code="CAN-"+code,source=provenance["opt2025"]["url"],regionalSource=provenance["can2026"]["url"],year="2.º",hoursAnnual=96,optional=True,note="Optativa completa de 96 horas en Canarias.")
+    modules.append(item)
+   code="CAN-1711" if key=="gm" else "CAN-1712"
+   item=parse_module(pages["can2026"],code)
+   item.update(source=provenance["can2026"]["url"],year="2.º",hoursAnnual=96,optional=True)
+   modules.append(item)
   cycles.append({"id":key,"title":title,"modules":modules})
- catalog={"schema":"fp360.curriculum.adg.v1","family":"Administración y Gestión","retrieved":datetime.date.today().isoformat(),"scope":"Enseñanzas mínimas estatales; contrastar concreción autonómica y programación","regional":CANARIAS,"sources":provenance,"cycles":cycles}
+ catalog={"schema":"fp360.curriculum.adg.v1","family":"Administración y Gestión","retrieved":datetime.date.today().isoformat(),"scope":"Currículos básicos estatales y módulos autonómicos identificados; ámbitos generales de GB y optativas de diseño propio requieren programación específica","regional":CANARIAS,"sources":provenance,"cycles":cycles}
  out=Path(args.out);out.parent.mkdir(parents=True,exist_ok=True)
  out.write_text("window.FP360ADG="+json.dumps(catalog,ensure_ascii=False,separators=(",",":"))+";\n",encoding="utf-8")
  print("Catálogo:",len(cycles),"ciclos,",sum(len(c["modules"]) for c in cycles),"entradas de módulo")
