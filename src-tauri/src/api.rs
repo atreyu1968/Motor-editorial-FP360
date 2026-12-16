@@ -15,6 +15,8 @@ fn request_spec(provider:&str,model:&str,prompt:&str,max_tokens:u32)->R<(String,
  match provider{
   "OpenAI"=>Ok(("https://api.openai.com/v1/chat/completions".into(),json!({"model":model,"messages":messages,"max_completion_tokens":max_tokens,"store":false,"response_format":{"type":"json_object"}}))),
   "DeepSeek"=>Ok(("https://api.deepseek.com/chat/completions".into(),json!({"model":model,"messages":messages,"max_tokens":max_tokens,"response_format":{"type":"json_object"}}))),
+  "Qwen"=>Ok(("https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions".into(),json!({"model":model,"messages":messages,"max_tokens":max_tokens,"enable_thinking":false,"response_format":{"type":"json_object"}}))),
+  "Kimi"=>Ok(("https://api.moonshot.ai/v1/chat/completions".into(),json!({"model":model,"messages":messages,"max_completion_tokens":max_tokens,"response_format":{"type":"json_object"}}))),
   "Anthropic"=>Ok(("https://api.anthropic.com/v1/messages".into(),json!({"model":model,"system":SYSTEM,"messages":[{"role":"user","content":prompt}],"max_tokens":max_tokens}))),
   "Gemini"=>Ok((format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"),json!({"systemInstruction":{"parts":[{"text":SYSTEM}]},"contents":[{"role":"user","parts":[{"text":prompt}]}],"generationConfig":{"maxOutputTokens":max_tokens,"responseMimeType":"application/json","candidateCount":1}}))),
   _=>Err("Proveedor no admitido.".into())
@@ -46,7 +48,7 @@ fn extract(provider:&str,v:&Value)->R<Value>{
  if content.trim().is_empty()||content.len()>2*1024*1024{return Err("Contenido vacío o demasiado grande.".into())}
  let parsed:Value=serde_json::from_str(&content).map_err(|_|"Respuesta no válida como JSON; no se ha importado.")?;
  if !parsed.is_object(){return Err("La respuesta debe ser un objeto JSON.".into())}
- Ok(json!({"text":content,"inputTokens":input,"outputTokens":output,"totalTokens":total,"specialPricing":provider=="Anthropic"&&(v["usage"]["cache_creation_input_tokens"].as_u64().unwrap_or(0)>0||v["usage"]["cache_read_input_tokens"].as_u64().unwrap_or(0)>0)}))
+ Ok(json!({"text":content,"inputTokens":input,"outputTokens":output,"totalTokens":total,"specialPricing":(provider=="Anthropic"&&(v["usage"]["cache_creation_input_tokens"].as_u64().unwrap_or(0)>0||v["usage"]["cache_read_input_tokens"].as_u64().unwrap_or(0)>0))||(["Qwen","Kimi"].contains(&provider)&&["/usage/cached_tokens","/usage/prompt_tokens_details/cached_tokens","/usage/prompt_tokens_details/cache_write_tokens","/usage/prompt_tokens_details/cache_creation_input_tokens"].iter().any(|p|v.pointer(p).and_then(Value::as_u64).unwrap_or(0)>0))}))
 }
 #[tauri::command]
 pub async fn api_generate(app:tauri::AppHandle,provider:String,model:String,prompt:String,api_key:String,max_tokens:u32)->R<Value>{
@@ -80,6 +82,18 @@ mod tests{
   assert!(request_spec("DeepSeek","m","JSON",0).is_err());
   let (url,b)=request_spec("Gemini","model-1","JSON",1024).unwrap();assert!(url.ends_with("/model-1:generateContent"));assert_eq!(b["generationConfig"]["responseMimeType"],"application/json");
   assert_eq!(request_spec("DeepSeek","m","JSON",1024).unwrap().1["max_tokens"],1024);
+ }
+ #[test]fn qwen_and_kimi_requests_and_usage(){
+  let (url,b)=request_spec("Qwen","qwen-fixture","JSON",2048).unwrap();
+  assert_eq!(url,"https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions");assert_eq!(b["enable_thinking"],false);assert_eq!(b["max_tokens"],2048);assert_eq!(b["response_format"]["type"],"json_object");
+  let (url,b)=request_spec("Kimi","kimi-fixture","JSON",2048).unwrap();
+  assert_eq!(url,"https://api.moonshot.ai/v1/chat/completions");assert_eq!(b["max_completion_tokens"],2048);assert_eq!(b["response_format"]["type"],"json_object");assert!(b.get("enable_thinking").is_none());
+  for provider in ["Qwen","Kimi"]{
+   let mut v=json!({"choices":[{"finish_reason":"stop","message":{"content":"{\"ok\":true}","reasoning_content":"not output"}}],"usage":{"prompt_tokens":50,"completion_tokens":20,"total_tokens":70}});
+   let r=extract(provider,&v).unwrap();assert_eq!(r["totalTokens"],70);assert_eq!(r["specialPricing"],false);assert_eq!(r["text"],"{\"ok\":true}");
+   v["usage"]["prompt_tokens_details"]=json!({"cached_tokens":30,"cache_write_tokens":5});assert_eq!(extract(provider,&v).unwrap()["specialPricing"],true);
+   v["choices"][0]["finish_reason"]=json!("length");assert!(extract(provider,&v).is_err());
+  }
  }
  #[test]fn anthropic_messages_and_usage(){
   let (url,b)=request_spec("Anthropic","claude-fixture","JSON",2048).unwrap();
