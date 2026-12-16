@@ -94,6 +94,33 @@ try{
   assert.equal(await catPage.evaluate(()=>U().curriculum.outcomes[0].criteria.length),2,'Marcar no equivale a guardar');
   catPage.off('dialog',accept);
   await catPage.screenshot({path:path.join(out,'catalogo-adg.png'),fullPage:true});
+  await catPage.locator('#workspaceNav button[data-view="module"]').click();
+  const origin=await catPage.evaluate(()=>M().id);
+  await catPage.locator('#editionYear').fill('2026/2027');
+  await catPage.locator('#editionLabel').fill('Grupo A');
+  await catPage.locator('#editionSave').click();
+  await catPage.getByText('Crear otra edición a partir de este módulo',{exact:true}).click();
+  await catPage.locator('#editionNewYear').fill('2027/2028');
+  await catPage.locator('#editionNewLabel').fill('Grupo B');
+  const acceptEdition=d=>d.accept();catPage.on('dialog',acceptEdition);
+  try{
+   await catPage.locator('#editionCreate').click();
+   await catPage.waitForFunction(id=>M().id!==id,origin);
+  }finally{catPage.off('dialog',acceptEdition);}
+  assert.equal(await catPage.evaluate(()=>M().edition.academicYear),'2027/2028');
+  assert.equal(await catPage.evaluate(()=>M().edition.parent),origin);
+  assert.equal(await catPage.evaluate(()=>M().gradeBook.records.length),0);
+  assert.equal(await catPage.evaluate(()=>U().curriculum.outcomes[0].criteria.length),2);
+  assert.equal(await catPage.evaluate(id=>state.modules.find(m=>m.id===id).edition.academicYear,origin),'2026/2027');
+  await catPage.locator('#workspaceNav button[data-view="library"]').click();
+  await catPage.locator('#editionFilter').selectOption('2027/2028');
+  assert.match(await catPage.locator('#projectCount').innerText(),/1 unidades/);
+  assert.match(await catPage.locator('#projectResults').innerText(),/2027\/2028/);
+  assert.ok(!(await catPage.locator('#projectResults').innerText()).includes('2026/2027'));
+  await catPage.screenshot({path:path.join(out,'ediciones-academicas.png'),fullPage:true});
+  await catPage.reload();await catPage.waitForFunction(()=>M().edition.academicYear==='2027/2028');
+  checks.push('Ediciones académicas: clonación independiente, currículo conservado, filtro por año y persistencia');
+
   checks.push('Catálogo ADG: cuatro ciclos, 68 entradas, selección literal 0441, filtro de curso, cobertura y persistencia sin aprobación');
  }finally{await catPage.close();}
  // Separate synthetic project: create plan without a roster, add students,
