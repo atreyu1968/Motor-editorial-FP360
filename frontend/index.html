@@ -1487,6 +1487,9 @@ function refreshDirectGradeBanks(){
  for(const u of M().units)for(const r of u.examDocs||[])opt(select,r.id,u.unit+' · '+r.doc.title+' · '+r.id);
  if([...select.options].some(o=>o.value===previous))select.value=previous;
  select.onchange();
+ const group=$('directGroup'),oldGroup=group.value;group.replaceChildren();opt(group,'','Todos los grupos');
+ for(const g of new Set((gbBook().plan?.students||[]).map(s=>s.group)))opt(group,g,g);
+ if([...group.options].some(o=>o.value===oldGroup))group.value=oldGroup;
 }
 function makeDirectGradePanel(){
  const panel=makeEl('div','panel');panel.append(makeEl('h2','','Calificar entregas originales en lote'),makeEl('p','muted','Selecciona JSON finalizados. El motor local contrasta cada entrega con su maestro, calcula los CE y conserva el historial. No hace falta importar un informe de corrección previo. Las respuestas abiertas pendientes se remiten al taller de rúbricas.'));
@@ -1495,12 +1498,32 @@ function makeDirectGradePanel(){
  const exam=makeEl('div');const bank=makeEl('select');bank.id='directBank';const bankLabel=makeEl('label','','Banco y versión original');bankLabel.htmlFor=bank.id;
  const attempt=makeEl('input');attempt.type='number';attempt.id='directAttempt';attempt.min=1;attempt.max=10;attempt.step=1;attempt.value=1;const attemptLabel=makeEl('label','','Intento');attemptLabel.htmlFor=attempt.id;
  const scope=makeEl('select');scope.id='directScope';const scopeLabel=makeEl('label','','Ámbito de examen / recuperación');scopeLabel.htmlFor=scope.id;
- exam.append(bankLabel,bank,attemptLabel,attempt,scopeLabel,scope);panel.append(exam);exam.hidden=true;
+ const group=makeEl('select');group.id='directGroup';const groupLabel=makeEl('label','','Grupo para generar exámenes');groupLabel.htmlFor=group.id;
+ const exams=makeEl('button','secondary','Generar ZIP de exámenes individualizados');exams.id='directExamZip';exams.disabled=!native;
+ exam.append(bankLabel,bank,attemptLabel,attempt,scopeLabel,scope,groupLabel,group,exams);panel.append(exam);exam.hidden=true;
  bank.onchange=()=>{const old=scope.value;scope.replaceChildren();opt(scope,'','Todos los CE');const docs=M().units.flatMap(u=>u.examDocs||[]).filter(r=>r.id===bank.value);if(docs.length===1){attempt.max=docs[0].doc.policy.attempts;for(const c of docs[0].doc.criteria)opt(scope,c.id,c.id+' · '+c.text);}if([...scope.options].some(o=>o.value===old))scope.value=old;};
  kind.onchange=()=>{exam.hidden=kind.value!=='exam';};
  const files=makeEl('input');files.id='directFiles';files.type='file';files.accept='.json,application/json';files.multiple=true;const filesLabel=makeEl('label','','Hasta 100 entregas originales');filesLabel.htmlFor=files.id;
  const reviseLabel=makeEl('label'),revise=makeEl('input');revise.type='checkbox';revise.id='directRevise';reviseLabel.append(revise,document.createTextNode(' Autorizar revisiones de entregas ya registradas, conservando el historial'));
  const run=makeEl('button','','Calificar e incorporar resultados');run.id='directGradeRun';const log=makeEl('pre','note');log.id='directGradeLog';log.style.whiteSpace='pre-wrap';panel.append(filesLabel,files,reviseLabel,run,log);
+ exams.onclick=async()=>{
+  if(!native||gbBusy||aiBusy||prodBusy||rvBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy)return;
+  gbBusy=true;exams.disabled=true;const m=M(),key=edKey(),bankVersion=bank.value,attemptValue=Number(attempt.value),scopeValue=scope.value,groupValue=group.value;
+  try{
+   if(gbDirty()||!m.gradeBook.plan)throw Error('Confirma primero el plan de evaluación.');
+   const matches=m.units.filter(u=>u.examDocs.some(r=>r.id===bankVersion));if(matches.length!==1)throw Error('Selecciona el banco original.');
+   const unitId=matches[0].id,students=m.gradeBook.plan.students.filter(s=>!groupValue||s.group===groupValue).map(s=>s.code);
+   if(!students.length||!attempt.checkValidity())throw Error('Completa intento y alumnado.');
+   const items=await prodSyncAssets(m,key),images=await automaticImages(m,items);
+   if(!confirm('Crear '+students.length+' exámenes individualizados. El ZIP es reservado: entrega solo el HTML de cada alumno. ¿Continuar?'))return;
+   const snapshot=structuredClone(m),roster=JSON.stringify(m.gradeBook.plan.students),pack=await prod().buildExamRosterZip(snapshot,unitId,bankVersion,attemptValue,scopeValue,students,images,validateEditorial);
+   await prodSyncAssets(m,key);
+   const report=await prod().inspectProduction(m,m.units.find(u=>u.id===unitId),validateEditorial);
+   if(M()!==m||edKey()!==key||JSON.stringify(m.gradeBook.plan.students)!==roster||!report.tasks.some(t=>t.id==='exam'&&t.approved&&t.stamp===pack.stamp)||report.audit.errors)throw Error('Proyecto, alumnado o banco modificados.');
+   const ok=await native('export_production',{payload:bytesBase64(pack.bytes),audience:'examenes-grupo'});
+   log.textContent=ok?pack.entries.length+' exámenes individuales guardados. Conserva el manifiesto reservado.':'Exportación cancelada.';
+  }catch(e){log.textContent=String(e);gbStatus(String(e),true);}finally{gbBusy=false;exams.disabled=false;}
+ };
  run.onclick=async()=>{
   if(gbBusy||aiBusy||prodBusy||rvBusy||restoreBusy)return;
   gbBusy=true;run.disabled=true;const m=M(),old=gbBook(),selected=[...files.files],options={kind:kind.value,bankVersion:bank.value,attempt:Number(attempt.value),scope:scope.value},allowRevision=revise.checked;
@@ -1582,7 +1605,23 @@ function makeAutomaticPanel(){
  const panel=makeEl('div','note');panel.append(makeEl('h3','','Producción automática del módulo'),makeEl('p','muted','Una autorización para toda la sesión. Genera los maestros pendientes, recupera los lotes y compone un ZIP conjunto privado con alumnado y profesorado separados. Los materiales quedan en borrador hasta su revisión.'));
  const open=makeEl('button','','Generar módulo completo con IA');open.id='autoOpen';open.disabled=!native;
  const info=makeEl('p','muted');info.id='autoInfo';info.textContent=native?'Requiere API configurada, contexto y originales aprobados.':'Disponible en la aplicación Windows.';
- panel.append(open,info);
+ const approve=makeEl('button','secondary','Confirmar revisión final de todo el módulo');approve.id='autoApprove';
+ approve.onclick=async()=>{
+  if(!native||prodBusy||aiBusy||rvBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy)return;
+  if(curriculumDirty||coherenceDirty||editingDirty||gbDirty()){notice('Guarda o descarta las ediciones pendientes.',true);return;}
+  const m=M(),key=edKey();prodBusy=true;approve.disabled=true;
+  try{
+   await prodSyncAssets(m,key);
+   const reports=await prod().draftModuleReports(m,validateEditorial),stamp=prod().moduleProductionStamp(reports);
+   if(!confirm('Confirmación docente: he revisado los documentos finales, sus contenidos, cálculos, instrumentos, identidad y separación de destinatarios de TODAS las unidades. Autorizo marcar las versiones actuales como revisadas. ¿Confirmar?'))return;
+   await prodSyncAssets(m,key);const current=await prod().draftModuleReports(m,validateEditorial);
+   if(M()!==m||edKey()!==key||stamp!==prod().moduleProductionStamp(current))throw Error('Contenido modificado; no se ha aprobado.');
+   for(const {id,report} of current){const u=m.units.find(v=>v.id===id);u.production.contextReview=report.base;u.production.reviews=Object.fromEntries(report.tasks.map(t=>[t.id,t.stamp]));}
+   save();await writeQueue;if(saveFailed)throw Error('No se pudo confirmar el guardado.');
+   info.textContent='Revisión docente confirmada. Exporta los ZIP definitivos por destinatario.';
+  }catch(e){info.textContent=String(e);notice(String(e),true);}finally{prodBusy=false;approve.disabled=false;refreshProduction();refreshModuleControl();}
+ };
+ approve.disabled=!native;panel.append(open,approve,info);
  const d=makeEl('dialog');d.id='autoDialog';d.style.cssText='max-width:min(720px,92vw);max-height:90vh;overflow:auto;border:1px solid #999;border-radius:12px;padding:20px;background:var(--panel,#fff);color:var(--ink,#1c2833)';
  d.append(makeEl('h2','','Producción automática · sesión autorizada'),makeEl('p','muted','La clave se mantiene solo en memoria durante esta sesión. El lote se detiene ante un error, petición duplicada, presupuesto desconocido con umbral activo o límite alcanzado. El ZIP es de revisión, no de distribución.'));
  const fields=makeEl('div','cols'),field=(id,label,type,value,min,max,step)=>{const box=makeEl('div'),lab=makeEl('label','',label),e=makeEl('input');lab.htmlFor=id;e.id=id;e.type=type;e.value=value;if(min!==undefined)e.min=min;if(max!==undefined)e.max=max;if(step!==undefined)e.step=step;box.append(lab,e);fields.append(box);return e;};
@@ -1620,7 +1659,6 @@ function makeAutomaticPanel(){
   try{
    settings={batchSize:number(size),minimum:number(minimum),quota:number(quota),attempts:number(attempts),minutes:number(minutes),penalty:number(penalty),passPercent:number(pass),noRepeat:repeat.checked};
    limit=number(cap);args={provider:provider.value,model:model.value.trim(),apiKey:key.value.trim(),maxTokens:number(max)};
-   if(!args.model||!args.apiKey)throw Error('Introduce modelo y clave API.');
    if(!nativeReady)throw Error('SQLite no disponible.');
   }catch(e){tell(String(e),true);return;}
   const m=M(),activeKey=edKey(),unitId=U().id;
@@ -1642,7 +1680,8 @@ function makeAutomaticPanel(){
    if(snapshotPlan.gradeBook.plan)gb().validatePlanForModule(snapshotPlan.gradeBook.plan,m);
    const plan=prod().planModuleProduction(snapshotPlan,preflight,settings.batchSize);
    if(plan.totals.estimatedRequests>limit)throw Error('Previsión de '+plan.totals.estimatedRequests+' peticiones superior al máximo de esta sesión. Ajusta el límite antes de iniciar.');
-   if(!confirm('Autorizar hasta '+limit+' peticiones a '+args.provider+' / '+args.model+' para '+m.units.length+' unidades. Previsión inicial '+plan.totals.estimatedRequests+'. Se aplican límites locales del módulo. El coste real puede variar; no se distribuye automáticamente. ¿Comenzar?')){tell('Producción cancelada.');return;}
+   if((plan.totals.estimatedRequests||plan.totals.unestimated)&&(!args.model||!args.apiKey))throw Error('Hay recursos pendientes: introduce modelo y clave API.');
+   if(!confirm(plan.totals.estimatedRequests||plan.totals.unestimated?'Autorizar hasta '+limit+' peticiones a '+args.provider+' / '+args.model+' para '+m.units.length+' unidades. Previsión inicial '+plan.totals.estimatedRequests+'. Se aplican límites locales del módulo. El coste real puede variar; no se distribuye automáticamente. ¿Comenzar?':'Todos los maestros pueden recuperarse localmente. Componer ZIP de revisión sin llamar a la IA. ¿Continuar?')){tell('Producción cancelada.');return;}
    const context=()=>M()===m&&U().id===unitId&&edKey()===activeKey;
    if(proposed){
     if(!context()||automaticStop)throw Error('Producción detenida.');
@@ -1652,7 +1691,7 @@ function makeAutomaticPanel(){
     id:uid,now:()=>new Date().toISOString(),stopped:()=>automaticStop||!context(),
     persist:async()=>{if(!context())throw Error('Proyecto modificado.');if(edBytes(JSON.stringify(state))>28*1024*1024)throw Error('Biblioteca superior a 28 MiB. El último cambio no se ha guardado.');save();await writeQueue;if(saveFailed)throw Error('Error de guardado local.');},
     progress:(u,t,g,r,b)=>tell(u.unit+' · '+t.title+' · '+g+' generados / '+r+' reutilizados · '+requests+' peticiones'+(b?' · '+b.accepted+'/'+b.target+' elementos':'')),
-    request:async(u,t,prompt)=>{if(automaticStop||!context())throw Error('Producción detenida.');if(requests>=limit)throw Error('Límite de peticiones de la sesión alcanzado.');requests++;const r=await trackedApiGenerate({...args,prompt},'generation',{automatic:true,unitId:u.id});return r.text;}
+    request:async(u,t,prompt)=>{if(automaticStop||!context())throw Error('Producción detenida.');if(!args.model||!args.apiKey)throw Error('Esta tarea requiere API.');if(requests>=limit)throw Error('Límite de peticiones de la sesión alcanzado.');requests++;const r=await trackedApiGenerate({...args,prompt},'generation',{automatic:true,unitId:u.id});return r.text;}
    });
    if(automaticStop)throw Error('Producción detenida. Los maestros se han conservado.');
    tell('Componiendo ZIP reservado del módulo…');
