@@ -20,6 +20,7 @@ jobs:
       - run: npm run build:editorial
       - run: npx playwright install chromium
       - run: npm run audit:pilot
+      - run: node audit/test-library-preflight.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
