@@ -1623,14 +1623,24 @@ function makeAutomaticPanel(){
  };
  approve.disabled=!native;panel.append(open,approve,info);
  const d=makeEl('dialog');d.id='autoDialog';d.style.cssText='max-width:min(720px,92vw);max-height:90vh;overflow:auto;border:1px solid #999;border-radius:12px;padding:20px;background:var(--panel,#fff);color:var(--ink,#1c2833)';
- d.append(makeEl('h2','','Producción automática · sesión autorizada'),makeEl('p','muted','Utiliza el perfil cifrado de Windows o una clave temporal para esta sesión. El lote se detiene ante un error, petición duplicada, presupuesto desconocido con umbral activo o límite alcanzado. El ZIP es de revisión, no de distribución.'));
+ d.append(makeEl('h2','','Producción automática · sesión autorizada'),makeEl('p','muted','Solo se utilizan perfiles cifrados configurados y accesibles en esta instalación. El lote se detiene ante un error, petición duplicada, presupuesto desconocido con umbral activo o límite alcanzado. El ZIP es de revisión, no de distribución.'));
  const fields=makeEl('div','cols'),field=(id,label,type,value,min,max,step)=>{const box=makeEl('div'),lab=makeEl('label','',label),e=makeEl('input');lab.htmlFor=id;e.id=id;e.type=type;e.value=value;if(min!==undefined)e.min=min;if(max!==undefined)e.max=max;if(step!==undefined)e.step=step;box.append(lab,e);fields.append(box);return e;};
- const pb=makeEl('div'),pl=makeEl('label','','Proveedor API'),provider=makeEl('select');pl.htmlFor='autoProvider';provider.id='autoProvider';for(const p of ['OpenAI','Gemini','DeepSeek','Anthropic','Qwen','Kimi'])opt(provider,p,p);pb.append(pl,provider);fields.append(pb);
- const model=field('autoModel','Modelo exacto','text',''),key=field('autoKey','Clave temporal (vacía = perfil guardado)','password','');key.autocomplete='off';
+ const pb=makeEl('div'),pl=makeEl('label','','Perfil API principal disponible'),provider=makeEl('select');pl.htmlFor='autoProvider';provider.id='autoProvider';pb.append(pl,provider);fields.append(pb);
+ const modeBox=makeEl('div'),modeLabel=makeEl('label','','Modo de producción'),mode=makeEl('select');modeLabel.htmlFor='autoRouteMode';mode.id='autoRouteMode';opt(mode,'single','API única');opt(mode,'manual','Multi-IA por tarea');opt(mode,'smart','Multi-IA sugerida');modeBox.append(modeLabel,mode);fields.append(modeBox);
+ const model=field('autoModel','Modelo principal guardado','text','');model.readOnly=true;
+ const availableText=makeEl('p','muted');availableText.id='autoAvailable';
+ const routesPanel=makeEl('details');routesPanel.id='autoRoutesPanel';routesPanel.append(makeEl('summary','','Asignar API por tipo de material'),makeEl('p','muted','Solo aparecen perfiles accesibles. Por defecto se usa el principal. En modo sugerido se aplican preferencias orientativas por tarea, no una comparación experimental de modelos.'));
+ const routeFields=prod().automaticRoutingTasks().map(t=>{const l=makeEl('label','',t.title),e=makeEl('select');e.id='autoRoute-'+t.id;l.htmlFor=e.id;routesPanel.append(l,e);return [t.id,e];});
+ let sessionProfiles=[];
+ const syncMode=()=>{routesPanel.hidden=mode.value!=='manual';if(mode.value==='manual')routesPanel.open=true;consent.checked=false;};
+ const loadProfiles=async()=>{sessionProfiles=prod().availableApiProfiles(await native('credential_status'));const previous=provider.value;provider.replaceChildren();opt(provider,'','Sin perfil seleccionado');for(const p of sessionProfiles)opt(provider,p.provider,p.provider+' · '+p.model);provider.value=sessionProfiles.some(p=>p.provider===previous)?previous:sessionProfiles.find(p=>p.provider===$('aiProvider').value)?.provider||sessionProfiles[0]?.provider||'';model.value=sessionProfiles.find(p=>p.provider===provider.value)?.model||'';
+ for(const [,e] of routeFields){const old=e.value;e.replaceChildren();opt(e,'','API principal');for(const p of sessionProfiles)opt(e,p.provider,p.provider+' · '+p.model);if(sessionProfiles.some(p=>p.provider===old))e.value=old;}
+ mode.disabled=sessionProfiles.length<2;if(sessionProfiles.length<2)mode.value='single';syncMode();availableText.textContent=sessionProfiles.length+' perfiles guardados accesibles. '+(sessionProfiles.length?'La cuota y validez remota se comprueban al realizar peticiones.':'Puedes componer localmente un ZIP si todos los maestros existen; para generar configura una API.');};
+
  const max=field('autoMaxTokens','Máximo tokens por petición','number',8192,256,32768,1),cap=field('autoMaxRequests','Máximo peticiones de esta sesión','number',200,1,500,1);
  const size=field('autoBatchSize','Elementos por lote','number',20,1,30,1),minimum=field('autoMinimum','Actividades mínimas por CE','number',1,1,20,1);
  const quota=field('autoQuota','Preguntas por CE e intento','number',1,1,100,1),attempts=field('autoAttempts','Intentos permitidos','number',3,1,10,1),minutes=field('autoMinutes','Minutos de examen','number',30,1,480,1),penalty=field('autoPenalty','Penalización por error','number',0,0,1,.01),pass=field('autoPass','Umbral de examen (%)','number',50,0,100,1);
- d.append(fields);
+ d.append(fields,availableText,routesPanel);
  const repeatLabel=makeEl('label'),repeat=makeEl('input');repeat.type='checkbox';repeat.id='autoNoRepeat';repeat.checked=true;repeatLabel.append(repeat,document.createTextNode(' No repetir preguntas entre intentos'));d.append(repeatLabel);
  const evalPanel=makeEl('details');evalPanel.append(makeEl('summary','','Plan de evaluación (si está seleccionado y todavía no existe)'));
  const createLabel=makeEl('label'),createPlan=makeEl('input');createPlan.id='autoCreatePlan';createPlan.type='checkbox';createLabel.append(createPlan,document.createTextNode(' Crear y confirmar el plan local con las reglas indicadas debajo; sin alumnos todavía.'));evalPanel.append(createLabel);
@@ -1643,28 +1653,30 @@ function makeAutomaticPanel(){
  const consentLabel=makeEl('label'),consent=makeEl('input');consent.type='checkbox';consent.id='autoConsent';consentLabel.append(consent,document.createTextNode(' He contrastado las unidades, la política de examen, la identidad y los datos de contexto. Autorizo las peticiones de esta sesión y sus posibles cargos. No incluir datos personales.'));d.append(consentLabel);
  const status=makeEl('p','note');status.id='autoStatus';status.setAttribute('aria-live','polite');d.append(status);
  const bar=makeEl('div','bar'),start=makeEl('button','','Iniciar producción'),stop=makeEl('button','secondary','Detener tras el paso actual'),close=makeEl('button','secondary','Cerrar');start.id='autoStart';stop.id='autoStop';close.id='autoClose';stop.disabled=true;bar.append(start,stop,close);d.append(bar);document.body.append(d);
- const controls=[provider,model,key,max,cap,size,minimum,quota,attempts,minutes,penalty,pass,repeat,createPlan,weight,moduleMin,raMin,ceMin,required,allRA,recovery,consent];
+ const controls=[provider,model,mode,...routeFields.map(([,e])=>e),max,cap,size,minimum,quota,attempts,minutes,penalty,pass,repeat,createPlan,weight,moduleMin,raMin,ceMin,required,allRA,recovery,consent];
  const tell=(text,bad=false)=>{status.textContent=text;status.classList.toggle('warn',bad);info.textContent=text;};
- open.onclick=()=>{if(!native||prodBusy||aiBusy||rvBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy)return;
-  provider.value=$('aiProvider').value;model.value=$('aiModel').value.trim();key.value=$('aiKey').value;consent.checked=false;createPlan.checked=false;evalPanel.open=!M().gradeBook.plan&&M().units.some(u=>u.selected.includes('grade'));status.textContent='Configura y autoriza la sesión.';d.showModal();};
- provider.onchange=()=>{const p=credentialProfiles.find(p=>p.configured&&p.provider===provider.value);model.value=p?.model||'';key.value='';};
- close.onclick=()=>{if(!automaticBusy){key.value='';consent.checked=false;d.close();}};
- d.addEventListener('cancel',e=>{if(automaticBusy)e.preventDefault();else{key.value='';consent.checked=false;}});
+ open.onclick=async()=>{if(!native||prodBusy||aiBusy||rvBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy)return;
+  open.disabled=true;const m=M();
+  try{await loadProfiles();if(M()!==m||prodBusy||aiBusy||restoreBusy)return;consent.checked=false;createPlan.checked=false;evalPanel.open=!M().gradeBook.plan&&M().units.some(u=>u.selected.includes('grade'));status.textContent='Configura y autoriza la sesión.';d.showModal();}catch(e){tell(String(e),true);}finally{open.disabled=false;}};
+ provider.onchange=()=>{model.value=sessionProfiles.find(p=>p.provider===provider.value)?.model||'';consent.checked=false;};
+ mode.onchange=syncMode;for(const [,e] of routeFields)e.onchange=()=>{consent.checked=false;};
+ close.onclick=()=>{if(!automaticBusy){consent.checked=false;d.close();}};
+ d.addEventListener('cancel',e=>{if(automaticBusy)e.preventDefault();else consent.checked=false;});
  stop.onclick=()=>{automaticStop=true;stop.disabled=true;tell('Detención solicitada. Se conservará el paso actual si termina correctamente.');};
  start.onclick=async()=>{
   if(automaticBusy||prodBusy||aiBusy||rvBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy)return;
   if(!consent.checked){tell('Revisa y marca la autorización.',true);return;}
   if(curriculumDirty||coherenceDirty||editingDirty||gbDirty()||edDrafts.size||prDrafts.size||pfDrafts.size||exDrafts.size){tell('Guarda o descarta los borradores pendientes antes de iniciar.',true);return;}
   const number=e=>{if(!e.value.trim()||!e.checkValidity())throw Error('Valor no válido: '+e.id);return Number(e.value);};
-  let settings,args,limit;
+  let settings,maxTokens,limit,routing;
   try{
    settings={batchSize:number(size),minimum:number(minimum),quota:number(quota),attempts:number(attempts),minutes:number(minutes),penalty:number(penalty),passPercent:number(pass),noRepeat:repeat.checked};
-   limit=number(cap);args={provider:provider.value,model:model.value.trim(),apiKey:key.value.trim(),maxTokens:number(max)};
+   limit=number(cap);maxTokens=number(max);
    if(!nativeReady)throw Error('SQLite no disponible.');
   }catch(e){tell(String(e),true);return;}
   const m=M(),activeKey=edKey(),unitId=U().id;
   automaticBusy=true;automaticStop=false;prodBusy=true;++prodSeq;++moduleControlSeq;
-  start.disabled=close.disabled=true;stop.disabled=false;for(const e of controls)e.disabled=true;key.value='';$('aiKey').value='';aiInvalidate();
+  start.disabled=close.disabled=true;stop.disabled=false;for(const e of controls)e.disabled=true;aiInvalidate();
   let requests=0;
   try{
    tell('Verificando currículo, originales y plan de evaluación…');
@@ -1681,8 +1693,10 @@ function makeAutomaticPanel(){
    if(snapshotPlan.gradeBook.plan)gb().validatePlanForModule(snapshotPlan.gradeBook.plan,m);
    const plan=prod().planModuleProduction(snapshotPlan,preflight,settings.batchSize);
    if(plan.totals.estimatedRequests>limit)throw Error('Previsión de '+plan.totals.estimatedRequests+' peticiones superior al máximo de esta sesión. Ajusta el límite antes de iniciar.');
-   if((plan.totals.estimatedRequests||plan.totals.unestimated)&&(!args.model||(!args.apiKey&&!hasProtectedProfile(args.provider,args.model))))throw Error('Hay recursos pendientes: configura un perfil API o introduce clave temporal.');
-   if(!confirm(plan.totals.estimatedRequests||plan.totals.unestimated?'Autorizar hasta '+limit+' peticiones a '+args.provider+' / '+args.model+' para '+m.units.length+' unidades. Previsión inicial '+plan.totals.estimatedRequests+'. Se aplican límites locales del módulo. El coste real puede variar; no se distribuye automáticamente. ¿Comenzar?':'Todos los maestros pueden recuperarse localmente. Componer ZIP de revisión sin llamar a la IA. ¿Continuar?')){tell('Producción cancelada.');return;}
+   routing=prod().resolveAutomaticRoutes(await native('credential_status'),mode.value,provider.value,Object.fromEntries(routeFields.map(([id,e])=>[id,e.value])),plan,m.apiLedger);
+   for(const p of Object.values(routing.estimates))if(!sessionProfiles.some(s=>s.provider===p.provider&&s.model===p.model))throw Error('Los perfiles disponibles han cambiado. Cierra y vuelve a abrir la sesión.');
+   const breakdown=Object.values(routing.estimates).map(p=>p.provider+' / '+p.model+': '+p.requests+' peticiones estimadas'+(p.unestimated?' + '+p.unestimated+' sin estimar':'')).join('\n');
+   if(!confirm(routing.providers.length?'Autorizar hasta '+limit+' peticiones en total para '+m.units.length+' unidades.\n'+breakdown+'\nSe aplican límites locales del módulo. El coste real puede variar. No se cambiará de proveedor automáticamente tras un fallo. ¿Comenzar?':'Todos los maestros pueden recuperarse localmente. Componer ZIP de revisión sin llamar a la IA. ¿Continuar?')){tell('Producción cancelada.');return;}
    const context=()=>M()===m&&U().id===unitId&&edKey()===activeKey;
    if(proposed){
     if(!context()||automaticStop)throw Error('Producción detenida.');
@@ -1692,7 +1706,7 @@ function makeAutomaticPanel(){
     id:uid,now:()=>new Date().toISOString(),stopped:()=>automaticStop||!context(),
     persist:async()=>{if(!context())throw Error('Proyecto modificado.');if(edBytes(JSON.stringify(state))>28*1024*1024)throw Error('Biblioteca superior a 28 MiB. El último cambio no se ha guardado.');save();await writeQueue;if(saveFailed)throw Error('Error de guardado local.');},
     progress:(u,t,g,r,b)=>tell(u.unit+' · '+t.title+' · '+g+' generados / '+r+' reutilizados · '+requests+' peticiones'+(b?' · '+b.accepted+'/'+b.target+' elementos':'')),
-    request:async(u,t,prompt)=>{if(automaticStop||!context())throw Error('Producción detenida.');if(!args.model)throw Error('Esta tarea requiere API.');if(requests>=limit)throw Error('Límite de peticiones de la sesión alcanzado.');requests++;const r=await trackedApiGenerate({...args,prompt},'generation',{automatic:true,unitId:u.id});return r.text;}
+    request:async(u,t,prompt)=>{if(automaticStop||!context())throw Error('Producción detenida.');const route=routing.routes[t.id];if(!route)throw Error('No hay ruta autorizada para '+t.title+'.');const live=prod().availableApiProfiles(await native('credential_status'));if(!live.some(p=>p.provider===route.provider&&p.model===route.model))throw Error('El perfil autorizado ya no está disponible: '+route.provider);if(automaticStop||!context())throw Error('Producción detenida.');if(requests>=limit)throw Error('Límite de peticiones de la sesión alcanzado.');requests++;tell(u.unit+' · '+t.title+' · '+route.provider+' / '+route.model+' · petición '+requests+'/'+limit);const r=await trackedApiGenerate({...route,apiKey:'',maxTokens,prompt},'generation',{automatic:true,unitId:u.id});return r.text;}
    });
    if(automaticStop)throw Error('Producción detenida. Los maestros se han conservado.');
    tell('Componiendo ZIP reservado del módulo…');
@@ -1707,7 +1721,7 @@ function makeAutomaticPanel(){
    const ok=await native('export_production',{payload:bytesBase64(pack.bytes),audience:'modulo-borrador'});
    tell((ok?'ZIP completo reservado guardado. ':'Guardado cancelado; maestros conservados. ')+result.generated+' maestros generados, '+result.reused+' tareas reutilizadas, '+requests+' peticiones. Revisión docente pendiente.');
   }catch(e){tell(String(e),true);}
-  finally{args.apiKey='';automaticBusy=false;prodBusy=false;automaticStop=false;for(const e of controls)e.disabled=false;consent.checked=false;start.disabled=close.disabled=false;stop.disabled=true;fill();renderRoster();refreshModuleControl();}
+  finally{automaticBusy=false;prodBusy=false;automaticStop=false;for(const e of controls)e.disabled=false;mode.disabled=sessionProfiles.length<2;consent.checked=false;start.disabled=close.disabled=false;stop.disabled=true;fill();renderRoster();refreshModuleControl();}
  };
  return panel;
 }
