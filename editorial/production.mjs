@@ -322,3 +322,43 @@ export function nextModuleAction(m,reports){
  }
  return {kind:'complete',label:'Todas las unidades están revisadas. Prepara los paquetes del módulo.',task:null,unitId:null,unit:null,done,total};
 }
+
+
+// Read-only production estimate. Existing quantities are goals, not retroactive
+// approval requirements. Exact content counts are known only for structured instruments.
+export function planModuleProduction(m,reports,batchSize=20){
+ if(!Number.isInteger(batchSize)||batchSize<1||batchSize>30)throw Error('Tamaño de lote: entre 1 y 30.');
+ if(!Array.isArray(m.units)||!Array.isArray(reports)||reports.length!==m.units.length||reports.some((x,i)=>x.id!==m.units[i].id))throw Error('Informe de módulo desactualizado.');
+ const quantity=(v,fallback,max)=>{const n=Number(v);return Number.isInteger(n)&&n>=1&&n<=max?n:fallback};
+ const units=reports.map(({id,unit,report},i)=>{
+  const u=m.units[i],selected=new Set(u.selected||[]);
+  const goals={activities:quantity(u.activityCount,12,200),questions:quantity(u.questionCount,90,1500),slides:quantity(u.slideCount,10,200),infographics:quantity(u.infoCount,5,60)};
+  const tasks=report.tasks.map(t=>{
+   const candidate=t.record||null;
+   const mode=t.approved?'reviewed':candidate?'review':t.compatible.length?'reuse':t.source==='grade'?'local':'generate';
+   let target=null,actual=null,requests=mode==='generate'?1:0,note='';
+   if(t.id==='presentation'){target=goals.slides;note='Objetivo orientativo; depende de la composición.'}
+   if(t.id==='infographic'){target=goals.infographics;note='Objetivo orientativo; depende de la composición.'}
+   if(t.id==='activities'||t.id==='solutions'){target=goals.activities;note='Objetivo editorial orientativo; no se cuenta por secciones.'}
+   if(t.source==='practice'){target=Math.min(goals.activities,30);actual=candidate?.doc.questions.length??null;}
+   if(t.source==='portfolio'||t.source==='exam'){
+    target=t.source==='portfolio'?goals.activities:goals.questions;
+    actual=candidate?(t.source==='portfolio'?candidate.doc.activities.length:candidate.doc.questions.length):null;
+    if(mode==='generate'){
+     const b=u.batch;
+     let remaining=target,size=batchSize;
+     if(b?.kind===t.source){
+      try{const p=batchProgress(b);if(b.context===generationContext(m,u)){remaining=p.target-p.accepted;size=b.size;note='Sesión guardada: '+p.accepted+'/'+p.target+'; se usa su cantidad y tamaño.';}else{requests=null;note='Sesión desactualizada: requiere decisión docente.';}}
+      catch{requests=null;note='Sesión inválida: requiere revisión.';}
+     }
+     if(requests!==null)requests=Math.ceil(remaining/size);
+    }
+   }
+   if(actual!==null&&target!==null&&actual!==target)note+=(note?' ':'')+'Cantidad guardada distinta del objetivo; revisar sin invalidar automáticamente.';
+   return {id:t.id,title:t.title,mode,target,actual,requests,note};
+  });
+  return {id,unit,provider:u.provider||'ChatGPT',goals,selected:[...selected],tasks};
+ });
+ const tasks=units.flatMap(u=>u.tasks);
+ return {schema:'fp360.module.plan.v1',module:m.module,batchSize,units,totals:{tasks:tasks.length,reviewed:tasks.filter(t=>t.mode==='reviewed').length,reuse:tasks.filter(t=>t.mode==='reuse').length,review:tasks.filter(t=>t.mode==='review').length,generate:tasks.filter(t=>t.mode==='generate').length,local:tasks.filter(t=>t.mode==='local').length,estimatedRequests:tasks.reduce((n,t)=>n+(t.requests??0),0),unestimated:tasks.filter(t=>t.requests===null).length},limitations:['Estimación de peticiones iniciales, no coste ni consumo de tokens.','No incluye reintentos, revisiones ni creación de originales. HTML y SCORM se cuentan por separado si faltan ambos.','Diapositivas, láminas y ejercicios editoriales son objetivos orientativos. Los maestros existentes no se regeneran automáticamente.']};
+}
