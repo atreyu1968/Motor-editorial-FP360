@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
-import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction,parseAuditRules,formatAuditRules,inspectModuleProduction,moduleProductionStamp,buildModuleZip} from '../editorial/production.mjs';
+import {createBatch} from '../editorial/visual.mjs';
+import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction,parseAuditRules,formatAuditRules,inspectModuleProduction,moduleProductionStamp,buildModuleZip,nextModuleAction} from '../editorial/production.mjs';
 const mk=()=>{
  const m={id:'m',module:'M',sources:'Fuente contrastada',approved:true,identity:'existing',assetInventory:'Activos v1'};
  const doc=type=>({module:'M',unit:'U',type,title:type,criteria:[{id:'a',text:'CE literal'}],sections:[{criteria:['a'],blocks:[]}]});
@@ -126,4 +127,36 @@ test('Módulo: registra unidades sin recursos del destinatario y rechaza errores
  await approve(m,u);reports=await inspectModuleProduction(m,validate);
  let calls=0;await assert.rejects(()=>buildModuleZip(reports,'alumnado',async()=>{calls++;return []}),/coherencia/);
  assert.equal(calls,0);
+});
+
+
+test('Itinerario de módulo: retoma primera unidad pendiente y respeta las revisiones',async()=>{
+ const {m,u}=mk(),v=structuredClone(u);v.id='u2';v.unit='U2';
+ for(const r of v.editorialDocs)r.doc.unit=v.unit;
+ m.units=[u,v];
+ const step=async()=>nextModuleAction(m,await inspectModuleProduction(m,validate));
+ assert.equal((await step()).unitId,'u');
+ await approve(m,u);
+ assert.deepEqual([(await step()).unitId,(await step()).kind],['u2','confirm-context']);
+ await approve(m,v);assert.equal((await step()).kind,'complete');
+ u.auditRules=parseAuditRules('manual | contiene | Dato requerido | NO_EXISTE');
+ await approve(m,u);
+ assert.deepEqual([(await step()).unitId,(await step()).kind],['u','blocked']);
+ const before=JSON.stringify(m);await step();assert.equal(JSON.stringify(m),before);
+ assert.throws(()=>nextModuleAction(m,[]),/desactualizado/);
+});
+test('Itinerario de módulo: recupera lotes compatibles y detecta contexto modificado',async()=>{
+ const {m,u}=mk();
+ u.selected=['portfolio'];u.production=normalizeProduction(undefined);
+ u.curriculum={module:m.module,source:m.sources,outcomes:[{id:'RA1',text:'RA literal',criteria:[{id:'a',text:'CE literal'}]}]};
+ u.ra='RA1 · RA literal';u.ce='a · CE literal';u.scenario='Caso ficticio';
+ m.units=[u];
+ u.batch=createBatch(m,u,'portfolio',{count:2,minimum:1},1,'test-batch','Portafolio','Resuelve.');
+ let r=await inspectProduction(m,u,validate);u.production.contextReview=r.base;
+ let reports=await inspectModuleProduction(m,validate),step=nextModuleAction(m,reports);
+ assert.equal(step.kind,'resume-batch');assert.deepEqual(step.batch,{accepted:0,target:2});
+ u.contents='Contenido modificado';
+ r=await inspectProduction(m,u,validate);u.production.contextReview=r.base;
+ step=nextModuleAction(m,await inspectModuleProduction(m,validate));
+ assert.equal(step.kind,'stale-batch');
 });
