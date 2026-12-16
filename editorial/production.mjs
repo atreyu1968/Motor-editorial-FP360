@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import {validatePractice} from './practice.mjs';
 import {validatePortfolio,coverage} from './portfolio.mjs';
-import {validateBank,bankCoverage} from './exam.mjs';
+import {validateBank,bankCoverage,assignExam,buildExamHtml} from './exam.mjs';
 import {validatePlanForModule} from './gradebook.mjs';
 import {confirmedCurriculum,generationContext,batchProgress,generationSpec,verifyGeneration,createBatch,batchRequest,acceptBatch,finishBatch} from './visual.mjs';
 const definitions=[
@@ -600,4 +600,28 @@ export function planFromSelectedCurricula(m,students,rules,portfolioPercent){
   }
  }
  return validatePlanForModule({schema:'fp360.grade.plan.v1',module:String(m.module).trim(),students,rules,outcomes:[...ras.values()]},m);
+}
+
+
+// Individualised examinations for an enrolled group, without disclosing names,
+// answer keys, grades or another student's test in the individual HTML.
+export async function buildExamRosterZip(m,unitId,bankVersion,attempt,scope,studentCodes,images,validateEditorial){
+ validatePlanForModule(m.gradeBook?.plan,m);
+ const u=m.units.find(v=>v.id===unitId);if(!u)throw Error('Unidad no encontrada.');
+ const report=await inspectProduction(m,u,validateEditorial),task=report.tasks.find(t=>t.id==='exam'&&t.record?.id===bankVersion);
+ if(!task?.approved||report.audit.errors)throw Error('Revisa y aprueba el banco de preguntas seleccionado en Producción integral.');
+ if(!Array.isArray(studentCodes)||!studentCodes.length||studentCodes.length>500||new Set(studentCodes).size!==studentCodes.length||studentCodes.some(code=>!m.gradeBook.plan.students.some(s=>s.code===code)))throw Error('Selección de alumnado inválida.');
+ const zip=new JSZip(),entries=[];let total=0;
+ for(const [i,student] of studentCodes.entries()){
+  const assignment=assignExam(task.record.doc,bankVersion,student,attempt,scope);
+  const html=buildExamHtml(task.record.doc,bankVersion,student,attempt,scope,images,false);
+  const size=new TextEncoder().encode(html).length;total+=size;if(total>48*1024*1024)throw Error('ZIP de exámenes superior a 48 MiB: divide el grupo.');
+  const file='examenes/'+String(i+1).padStart(3,'0')+'_'+student+'.html';
+  zip.file(file,html);entries.push({student,version:assignment.version,file});
+ }
+ zip.file('ASIGNACIONES_RESERVADO.json',JSON.stringify({schema:'fp360.exam.group.v1',module:m.module,unit:u.unit,bankVersion,attempt,scope,entries},null,2));
+ zip.file('LEEME.txt','PAQUETE RESERVADO AL PROFESORADO. Entrega exclusivamente el HTML asignado a cada código. No distribuyas el ZIP completo. Supervisa identidad, tiempo, intentos y autoría; la corrección se realiza con el banco original.\n');
+ const bytes=await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'});
+ if(bytes.byteLength>48*1024*1024)throw Error('ZIP de exámenes superior a 48 MiB.');
+ return {bytes,entries,stamp:task.stamp};
 }
