@@ -38,7 +38,11 @@ class Blocks(HTMLParser):
   if tag==self.tag:self.flush()
  def flush(self):
   t=" ".join("".join(self.buf).split())
-  if t:self.rows.append(t)
+  if t:
+   # Some legacy BOE pages combine module title and code in one paragraph.
+   pair=re.match(r"^(M[oó]dulo profesional\s*:.*?)\s+(C[oó]digo\s*:\s*\d{4}\.?)$",t,re.I)
+   if pair:self.rows.extend(pair.groups())
+   else:self.rows.append(t)
   self.tag=None;self.buf=[]
 
 CODE=re.compile(r"^C[oó]digo\s*:\s*(\d{4})\.?$",re.I)
@@ -47,13 +51,14 @@ RA=re.compile(r"^(\d{1,2})\.\s*(.+)")
 CE=re.compile(r"^([a-zñ])\)\s*(.+)",re.I)
 RA_HEADER=re.compile(r"^Resultados de aprendizaje y criterios de evaluaci[oó]n[.:]?$",re.I)
 CE_HEADER=re.compile(r"\s*Criterios de evaluaci[oó]n\s*:\s*$",re.I)
-STOP=re.compile(r"^(?:Duraci[oó]n\s*:|Contenidos(?:\s+b[aá]sicos)?\s*:|Orientaciones pedag[oó]gicas|M[oó]dulo profesional\s*:|Equivalencia en cr[eé]ditos|ANEXO\b|Espacios y equipamientos)",re.I)
+STOP=re.compile(r"^(?:Duraci[oó]n\s*:|Contenidos(?:\s+b[aá]sicos)?\s*[:.]?$|Orientaciones pedag[oó]gicas|M[oó]dulo profesional\s*:|Equivalencia en cr[eé]ditos|ANEXO\b|Espacios y equipamientos)",re.I)
 def parse_module(rows,code):
  candidates=[]
  for i,s in enumerate(rows):
   c=CODE.fullmatch(s)
   if not c or c[1]!=code:continue
   title=next((TITLE.fullmatch(x)[1] for x in reversed(rows[max(0,i-8):i]) if TITLE.fullmatch(x)),None)
+  if not title and code in {"3160","1713"}:title={"3160":"Proyecto intermodular de aprendizaje colaborativo","1713":"Proyecto intermodular"}[code]
   if not title:continue
   head=next((j for j in range(i+1,min(i+12,len(rows))) if RA_HEADER.fullmatch(rows[j])),None)
   if head is None:continue
@@ -80,7 +85,7 @@ def parse_module(rows,code):
   if len(outcomes)>30 or any(len(r["criteria"])>30 for r in outcomes):raise ValueError(f"{code}: tamaño incompatible")
   if len({c["id"] for r in outcomes for c in r["criteria"]})!=sum(len(r["criteria"]) for r in outcomes):raise ValueError(f"{code}: CE duplicados")
   # Contents, when present in the official module, are kept as separate blocks.
-  start=next((j for j in range(end,min(end+8,len(rows))) if re.match(r"^Contenidos(?:\s+b[aá]sicos)?\s*:",rows[j],re.I)),None)
+  start=next((j for j in range(end,min(end+8,len(rows))) if re.match(r"^Contenidos(?:\s+b[aá]sicos)?\s*[:.]?$",rows[j],re.I)),None)
   if start is not None:
    for line in rows[start+1:]:
     if STOP.match(line) or CODE.fullmatch(line):break
@@ -96,7 +101,7 @@ def main():
  ap=argparse.ArgumentParser();ap.add_argument("--out",default="frontend/curriculum-adg.js");ap.add_argument("--cache",type=Path);args=ap.parse_args()
  pages={};provenance={}
  for key,ident in SOURCES.items():
-  url=BOE+ident
+  url=("https://www.boe.es/buscar/doc.php?id="+ident if key in {"gb","gbproject","gmproject"} else BOE+ident+"&tn=1")
   if args.cache:
    raw=(args.cache/(ident+".html")).read_bytes()
   else:
@@ -104,6 +109,10 @@ def main():
    with urllib.request.urlopen(req,timeout=60) as r:raw=r.read(30*1024*1024+1)
   if len(raw)>30*1024*1024:raise ValueError("Fuente demasiado grande")
   parser=Blocks();parser.feed(raw.decode("utf-8-sig"));pages[key]=parser.rows
+  if key=="gb":
+   # Annex I only; the original contains thirteen other titles with repeated codes.
+   cutoff=next((i for i,x in enumerate(pages[key]) if re.fullmatch(r"ANEXO II",x,re.I)),len(pages[key]))
+   pages[key]=pages[key][:cutoff]
   provenance[key]={"url":url,"sha256":hashlib.sha256(raw).hexdigest()}
  cycles=[]
  for key,title,spec in CYCLES:
