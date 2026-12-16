@@ -3,7 +3,7 @@ import {validatePractice} from './practice.mjs';
 import {validatePortfolio,coverage} from './portfolio.mjs';
 import {validateBank,bankCoverage,assignExam,buildExamHtml} from './exam.mjs';
 import {validatePlanForModule} from './gradebook.mjs';
-import {confirmedCurriculum,generationContext,batchProgress,generationSpec,verifyGeneration,createBatch,batchRequest,acceptBatch,finishBatch} from './visual.mjs';
+import {normalizeCurriculum,confirmedCurriculum,generationContext,batchProgress,generationSpec,verifyGeneration,createBatch,batchRequest,acceptBatch,finishBatch} from './visual.mjs';
 const definitions=[
  ['unit_plan','plan','Ficha curricular','editorial','profesorado',[]],
  ['manual','manual','Manual del alumnado','editorial','alumnado',['unit_plan']],
@@ -737,4 +737,73 @@ export function resolveAutomaticRoutes(profiles,mode,primary,assignments,plan,le
   if(t.requests===null)item.unestimated++;else item.requests+=t.requests;
  }
  return {routes,estimates,providers:Object.keys(estimates)};
+}
+
+
+// Portable family catalogues. Imported sources are declared by the teacher;
+// structural validity is not proof of legal currency or textual accuracy.
+const catalogText=(v,max,label,empty=false)=>{if(typeof v!=='string'||(!empty&&!v.trim())||v.length>max||/[\u0000-\u001f]/.test(v))throw Error(label+' inválido.');return v.trim();};
+const catalogId=(v,label)=>{if(!validId(v))throw Error(label+' inválido.');return v;};
+function catalogModule(raw){
+ if(!raw||typeof raw!=='object')throw Error('Módulo curricular inválido.');
+ const code=catalogId(raw.code,'Código de módulo'),title=catalogText(raw.title,250,'Título'),source=catalogText(raw.source,3000,'Fuente');
+ if(!Array.isArray(raw.outcomes)||!raw.outcomes.length||raw.outcomes.length>30)throw Error('El módulo requiere entre 1 y 30 RA.');
+ const ids=new Set(),ces=new Set(),outcomes=raw.outcomes.map(r=>{
+  if(!r||!Array.isArray(r.criteria))throw Error('RA sin criterios.');
+  const ra={id:r.id,text:r.text,criteria:r.criteria.map(c=>({id:c.id,text:c.text}))};
+  normalizeCurriculum({module:title,source,outcomes:[ra]});
+  if(ids.has(ra.id))throw Error('RA duplicado: '+ra.id);ids.add(ra.id);
+  for(const c of ra.criteria){if(ces.has(c.id))throw Error('CE duplicado: '+c.id);ces.add(c.id);}
+  return ra;
+ });
+ const contents=raw.contents??[];
+ if(!Array.isArray(contents)||contents.length>2000)throw Error('Contenidos inválidos.');
+ const year=catalogText(raw.year??'',20,'Curso',true);
+ if(year&&!['1.º','2.º','3.º'].includes(year))throw Error('Curso del ciclo no admitido.');
+ const hoursAnnual=raw.hoursAnnual??null;
+ if(hoursAnnual!==null&&(!Number.isInteger(hoursAnnual)||hoursAnnual<1||hoursAnnual>4000))throw Error('Horas del módulo inválidas.');
+ const out={code,title,source,outcomes,contents:contents.map(v=>catalogText(v,10000,'Contenido')),year,hoursAnnual};
+ if(raw.regionalSource)out.regionalSource=catalogText(raw.regionalSource,3000,'Fuente autonómica');
+ if(raw.note)out.note=catalogText(raw.note,3000,'Nota');
+ if(raw.optional===true)out.optional=true;
+ if(raw.raHours){if(!out.optional||typeof raw.raHours!=='object'||Array.isArray(raw.raHours))throw Error('Horas de RA inválidas.');out.raHours={};for(const [id,n] of Object.entries(raw.raHours)){if(!ids.has(id)||!Number.isFinite(n)||n<=0||n>4000)throw Error('Horas de RA inválidas.');out.raHours[id]=n;}}
+ return out;
+}
+export function normalizeFamilyCatalogue(raw){
+ if(raw?.schema!=='fp360.curriculum.family.v1')throw Error('Formato requerido: fp360.curriculum.family.v1.');
+ const id=catalogId(raw.id,'Identificador de catálogo');if(id==='adg')throw Error('ADG está reservado al catálogo integrado.');
+ const family=catalogText(raw.family,200,'Familia profesional'),revision=catalogText(raw.revision,100,'Versión curricular'),territory=catalogText(raw.territory,100,'Territorio'),regional=catalogText(raw.regional??'',3000,'Referencia autonómica',true);
+ if(!Array.isArray(raw.cycles)||!raw.cycles.length||raw.cycles.length>50)throw Error('Introduce entre 1 y 50 ciclos.');
+ const cycleIds=new Set(),cycles=raw.cycles.map(c=>{
+  const id=catalogId(c.id,'Identificador de ciclo'),title=catalogText(c.title,250,'Ciclo');if(cycleIds.has(id))throw Error('Ciclo duplicado.');cycleIds.add(id);
+  if(!Array.isArray(c.modules)||!c.modules.length||c.modules.length>100)throw Error('Ciclo sin módulos o demasiado grande.');
+  const modules=c.modules.map(catalogModule);if(new Set(modules.map(m=>m.code)).size!==modules.length)throw Error('Código de módulo duplicado en '+title);
+  return {id,title,modules};
+ });
+ const c={schema:'fp360.curriculum.family.v1',id,family,revision,territory,regional,cycles};
+ if(new TextEncoder().encode(JSON.stringify(c)).length>8*1024*1024)throw Error('Catálogo superior a 8 MiB.');
+ return c;
+}
+export function normalizeCatalogueLibrary(raw){
+ if(raw==null)return {schema:'fp360.curriculum.library.v1',defaultId:'adg',catalogues:[]};
+ if(raw.schema!=='fp360.curriculum.library.v1'||!Array.isArray(raw.catalogues)||raw.catalogues.length>40)throw Error('Biblioteca curricular inválida.');
+ const catalogues=raw.catalogues.map(normalizeFamilyCatalogue),ids=new Set(catalogues.map(c=>c.id));
+ if(ids.size!==catalogues.length)throw Error('Catálogos duplicados.');
+ const defaultId=raw.defaultId;if(defaultId!=='adg'&&!ids.has(defaultId))throw Error('Catálogo predeterminado inexistente.');
+ const out={schema:raw.schema,defaultId,catalogues};
+ if(new TextEncoder().encode(JSON.stringify(out)).length>16*1024*1024)throw Error('Biblioteca curricular superior a 16 MiB.');
+ return out;
+}
+export function importFamilyCatalogue(library,raw){
+ const l=normalizeCatalogueLibrary(library),incoming=raw?.schema==='fp360.curriculum.library.v1'?normalizeCatalogueLibrary(raw).catalogues:[normalizeFamilyCatalogue(raw)];
+ const map=new Map(l.catalogues.map(c=>[c.id,c]));
+ for(const c of incoming){if(map.has(c.id)&&JSON.stringify(map.get(c.id))!==JSON.stringify(c))throw Error('Ya existe una versión con ID '+c.id+'. Usa otro identificador para una revisión nueva.');map.set(c.id,c);}
+ return normalizeCatalogueLibrary({...l,catalogues:[...map.values()]});
+}
+export function normalizeCatalogueSnapshot(raw){
+ if(raw==null)return null;
+ return {catalogId:catalogId(raw.catalogId,'Catálogo'),family:catalogText(raw.family,200,'Familia'),revision:catalogText(raw.revision,100,'Versión'),territory:catalogText(raw.territory,100,'Territorio'),regional:catalogText(raw.regional??'',3000,'Referencia autonómica',true),cycle:catalogText(raw.cycle,250,'Ciclo'),record:catalogModule(raw.record)};
+}
+export function snapshotFamilyModule(catalog,cycle,record){
+ return normalizeCatalogueSnapshot({catalogId:catalog.id,family:catalog.family,revision:catalog.revision,territory:catalog.territory,regional:catalog.regional,cycle:cycle.title,record});
 }
