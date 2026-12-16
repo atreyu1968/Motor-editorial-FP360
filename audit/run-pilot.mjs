@@ -182,6 +182,8 @@ try{
  assert.equal(moduleReport.schema,'fp360.module.control.v1');
  assert.equal(moduleReport.units.length,controlModule.units.length);
  assert.ok(!JSON.stringify(moduleReport).includes('"gradeBook"'));
+ assert.equal(await page.locator('#moduleStudent').isDisabled(),true);
+ assert.equal(await page.locator('#moduleTeacher').isDisabled(),true);
  await page.screenshot({path:path.join(out,'control-modulo.png'),fullPage:true});
  checks.push('Control del módulo: todas las unidades, navegación, informe reservado e inmutabilidad');
 
@@ -201,7 +203,24 @@ try{
   u.production.contextReview=report.base;
   for(const t of report.tasks){report=await P.inspectProduction(m,u,validateEditorial);const a=report.tasks.find(x=>x.id===t.id);A(a.ready,a.id+': '+a.error);u.production.reviews[a.id]=a.stamp}
   report=await P.inspectProduction(m,u,validateEditorial);A(report.complete,'Producción incompleta');
-  const outputs={};for(const audience of ['alumnado','profesorado']){
+  // Real browser rendering for two independently approved portfolio units.
+ const whole=structuredClone(m);
+ whole.units=[0,1].map(i=>{
+  const v=structuredClone(u);v.id='whole-'+i;v.unit='Unidad sintética '+i;v.selected=['portfolio'];
+  v.portfolioDocs.forEach(r=>r.doc.unit=v.unit);v.production={choices:{portfolio:'portfolio1'},reviews:{},contextReview:''};
+  return v;
+ });
+ for(const v of whole.units){
+  let z=await P.inspectProduction(whole,v,validateEditorial);v.production.contextReview=z.base;
+  z=await P.inspectProduction(whole,v,validateEditorial);A(z.tasks.length===1&&z.tasks[0].ready,'Unidad de módulo no preparada');
+  v.production.reviews.portfolio=z.tasks[0].stamp;
+ }
+ const wholeReports=await P.inspectModuleProduction(whole,validateEditorial),moduleOutputs={};
+ for(const audience of ['alumnado','profesorado']){
+  const z=await P.buildModuleZip(wholeReports,audience,(x,t,a)=>P.renderProductionTask(t,a,config,images,window));
+  moduleOutputs[audience]=Array.from(new Uint8Array(z.bytes));
+ }
+ const outputs={};for(const audience of ['alumnado','profesorado']){
    const z=await P.buildProductionZip(report,audience,(t,a)=>P.renderProductionTask(t,a,config,images,window));
    outputs[audience]={bytes:Array.from(new Uint8Array(z.bytes)),entries:z.entries};
   }
@@ -226,7 +245,7 @@ try{
   }
   A(grades[0].percent===100&&grades[1].percent===100&&grades[2].percent===94&&grades[3].percent===0&&grades[4].percent===null,'Resultados inesperados '+JSON.stringify(grades));
   A(grades[3].passed===false&&grades[4].passed===null,'Estados incorrectos');
-  A(book.records.every(r=>r.verification==='recalculated'),'Registro no contrastado');return {outputs,grades,csv:G.exportCsv(book),tasks:report.tasks.map(t=>t.id)};
+  A(book.records.every(r=>r.verification==='recalculated'),'Registro no contrastado');return {outputs,moduleOutputs,grades,csv:G.exportCsv(book),tasks:report.tasks.map(t=>t.id)};
  },pilot());
  checks.push('13 tareas con dependencias y revisión simulada','Producción con motores reales y originales JPEG sintéticos','Cinco alumnos: corrección, importación, recuperación y calificación');
  for(const [audience,o] of Object.entries(r.outputs)){
@@ -262,6 +281,18 @@ try{
    const rules=await z.file('grade/reglas_RESERVADO.json').async('string');assert.ok(!rules.includes('FICTICIO_'));assert.ok(!rules.includes('"students"'));
   }
  }
+ for(const [audience,bytes] of Object.entries(r.moduleOutputs)){
+  const z=await JSZip.loadAsync(Buffer.from(bytes)),manifest=JSON.parse(await z.file('MANIFIESTO.json').async('string'));
+  assert.equal(manifest.audience,audience);assert.equal(manifest.units.length,2);
+  for(const entry of manifest.units){
+   const inner=await JSZip.loadAsync(await z.file(entry.file).async('nodebuffer'));
+   if(audience==='alumnado'){
+    assert.ok(inner.file('portfolio/portafolio.html'));assert.ok(!inner.file('portfolio/maestro_RESERVADO.json'));
+    assert.ok(!(await inner.file('portfolio/portafolio.html').async('string')).includes('SOLUCION_RESERVADA_PILOTO'));
+   }else{assert.ok(inner.file('portfolio/maestro_RESERVADO.json'));assert.ok(!inner.file('portfolio/portafolio.html'));}
+  }
+ }
+ checks.push('ZIP de módulo con dos unidades, renderizado real de portafolios y separación de maestros');
  assert.deepEqual(errors,[]);
  await fs.writeFile(path.join(out,'calificaciones-ficticias.csv'),r.csv);
  await fs.writeFile(path.join(out,'resultado.json'),JSON.stringify({status:'PASS',checks,grades:r.grades,tasks:r.tasks,limitations:['Currículo sintético, no validación oficial','Chromium, no WebView2 instalado','Sin revisión visual de PDF/Office ni piloto Moodle','Sin llamadas API reales']},null,2));
