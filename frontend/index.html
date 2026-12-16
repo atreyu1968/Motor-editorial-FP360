@@ -2052,7 +2052,7 @@ function refreshProgrammingPanel(force=false){
  for(const [id] of prod().programmingAiFields)$('pg-text-'+id).value=p.narrative[id]||'';
  $('programmingPrompt').value='';$('programmingResponse').value='';programmingRequest=null;
  $('programmingStatus').textContent='Datos guardados de '+(m.module||'módulo sin identificar')+'. Repite la auditoría antes de cerrar o exportar.';
- $('programmingFindings').replaceChildren();$('programmingApprove').disabled=true;renderLegalSources();
+ $('programmingFindings').replaceChildren();$('programmingApprove').disabled=true;$('programmingBundle').disabled=true;renderLegalSources();
 }
 async function refreshProgrammingProfiles(){
  const e=$('programmingProvider');if(!e)return;const old=e.value;e.replaceChildren();opt(e,'','Selecciona perfil API protegido');
@@ -2128,9 +2128,10 @@ function makeProgrammingPanel(){
  const approve=makeEl('button','secondary','Confirmar revisión docente final');approve.id='programmingApprove';approve.disabled=true;
  const draft=makeEl('button','secondary','Exportar borrador HTML');draft.id='programmingDraft';
  const final=makeEl('button','','Exportar programación revisada HTML');final.id='programmingFinal';
+ const bundle=makeEl('button','','Generar programación revisada PDF + Word');bundle.id='programmingBundle';bundle.disabled=true;
  const report=makeEl('button','secondary','Exportar auditoría JSON');report.id='programmingReport';
  const findings=makeEl('div');findings.id='programmingFindings';const status=makeEl('p','muted');status.id='programmingStatus';
- const bar=makeEl('div','bar');bar.append(check,approve,draft,final,report);audit.append(bar,status,findings);panel.append(audit);
+ const bar=makeEl('div','bar');bar.append(check,approve,draft,final,bundle,report);audit.append(bar,status,findings);panel.append(audit);
  let auditedStamp='';
  const tell=(text,bad=false)=>{status.textContent=text;status.classList.toggle('danger',bad);};
  const stored=()=>prod().normalizeProgramming(M().programming);
@@ -2202,14 +2203,26 @@ function makeProgrammingPanel(){
   }
   const history=makeEl('details');history.append(makeEl('summary','','Historial de rondas ('+r.history.length+')'));
   for(const h of [...r.history].reverse()){const entry=makeEl('details');entry.append(makeEl('summary','',h.at+' · '+h.errors.length+' errores · '+h.decisions.length+'/'+h.warnings.length+' avisos revisados'),makeEl('p','muted','Huella: '+h.basis));for(const e of h.errors)entry.append(makeEl('p','muted',e));for(const w of h.warnings)entry.append(makeEl('p','muted',w+(h.decisions.find(d=>d.warning===w)?' — '+h.decisions.find(d=>d.warning===w).reason:'')));history.append(entry);}
-  findings.append(history);auditedStamp=r.stamp;approve.disabled=!!(r.errors.length||r.pendingWarnings.length);
+  findings.append(history);auditedStamp=r.stamp;approve.disabled=!!(r.errors.length||r.pendingWarnings.length);bundle.disabled=!native||!r.approved;
   tell(r.errors.length+' errores · '+r.pendingWarnings.length+' avisos pendientes de '+r.warnings.length+' · '+(r.approved?'Revisión registrada':approve.disabled?'Cierre bloqueado':'Pendiente de revisión docente'),approve.disabled);return r;
  };
  check.onclick=()=>locked(async()=>{await inspect(true,true);});
- approve.onclick=()=>locked(async()=>{const old=auditedStamp,r=await inspect();if(r.errors.length||r.pendingWarnings.length||r.stamp!==old)throw Error('Auditoría modificada o con discrepancias pendientes; revísala antes de confirmar.');if(!confirm('He contrastado la normativa y revisado las advertencias, unidades, materiales y evaluación de esta versión. La confirmación no equivale a aprobación institucional. ¿Confirmar?'))return;commit({...stored(),review:r.stamp});tell('Revisión docente vinculada a esta versión.');});
+ approve.onclick=()=>locked(async()=>{const old=auditedStamp,r=await inspect();if(r.errors.length||r.pendingWarnings.length||r.stamp!==old)throw Error('Auditoría modificada o con discrepancias pendientes; revísala antes de confirmar.');if(!confirm('He contrastado la normativa y revisado las advertencias, unidades, materiales y evaluación de esta versión. La confirmación no equivale a aprobación institucional. ¿Confirmar?'))return;commit({...stored(),review:r.stamp});await inspect(false);tell('Revisión docente vinculada a esta versión. Ya puedes generar el documento en PDF y Word.');});
  draft.onclick=()=>locked(async()=>{const r=await inspect(false);download('FP360_programacion_BORRADOR.html',prod().programmingHtml({...r,approved:false}),'text/html');});
  report.onclick=()=>locked(async()=>{const r=await inspect(false);download('FP360_auditoria_programacion_RESERVADO.json',JSON.stringify(r,null,2),'application/json');});
  final.onclick=()=>locked(async()=>{const r=await inspect();if(!r.approved)throw Error('No se puede exportar como revisada: completa la auditoría y confirma la versión actual.');download('FP360_programacion_REVISADA.html',prod().programmingHtml(r),'text/html');});
+ bundle.onclick=()=>locked(async()=>{
+  ensureSaved();const m=M(),key=edKey(),items=await prodSyncAssets(m,key),r=await inspect();
+  if(!r.approved)throw Error('La programación ha cambiado o no está validada.');
+  const images=await automaticImages(m,items);
+  tell('Componiendo PDF y Word desde la programación validada…');
+  const pack=await prod().buildProgrammingPackage(r,m,images,window);
+  await prodSyncAssets(m,key);await updateLegalSources(m);
+  const current=await prod().inspectProgramming(m,adgRecord(m),validateEditorial);
+  if(M()!==m||edKey()!==key||!current.approved||current.stamp!==r.stamp)throw Error('La programación, normativa o los originales han cambiado: exportación descartada.');
+  const ok=await native('export_production',{payload:bytesBase64(pack.bytes),audience:'programacion-revisada'});
+  tell(ok?'Programación PDF, Word, HTML e informe guardados en ZIP. Revisa la maquetación final antes de la entrega institucional.':'Exportación cancelada.');
+ });
  return panel;
 }
 function mountWorkspace(){
