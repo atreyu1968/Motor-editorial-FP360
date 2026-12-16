@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import {pilot} from '../audit/pilot-fixture.mjs';
 import {curriculumText,batchRequest} from '../editorial/visual.mjs';
-import {preflightAutomatic,runAutomaticProduction,draftModuleReports,buildAutomaticDraftZip,planFromSelectedCurricula,inspectModuleProduction,moduleProductionStamp,buildExamRosterZip} from '../editorial/production.mjs';
+import {preflightAutomatic,runAutomaticProduction,draftModuleReports,buildAutomaticDraftZip,planFromSelectedCurricula,inspectModuleProduction,moduleProductionStamp,buildExamRosterZip,normalizeEdition,forkModuleEdition,reuseEditionMaterials} from '../editorial/production.mjs';
 import {parseRoster,mergeRoster,gradeDelivery,appendRecord,evaluate} from '../editorial/gradebook.mjs';
 import {assignExam} from '../editorial/exam.mjs';
 
@@ -121,4 +121,28 @@ test('Una respuesta abierta no se convierte automáticamente en cero',()=>{
  const {m,u,portfolio}=pilot(),e={schema:'fp360.portfolio.evidence.v1',version:u.portfolioDocs[0].id,student:'FICTICIO_1',finished:true,answers:portfolio.activities.map(a=>({id:a.id,value:a.kind==='open'?'Explicación del alumno':a.kind==='number'?String(a.answer):a.correct})),updated:'2026-01-01T10:00:00Z'};
  const r=gradeDelivery(m,e,{kind:'portfolio'},'r1',e.updated);
  assert.equal(r.pending,true);assert.equal(r.count,1);assert.equal(m.gradeBook.records.length,0);
+});
+
+
+test('Ediciones de distinto curso: copia selectiva, IDs nuevos y aislamiento de calificaciones',()=>{
+ const {m,u,portfolio}=pilot();
+ u.curriculum={module:m.module,source:m.sources,outcomes:portfolio.outcomes};Object.assign(u,curriculumText(u.curriculum));
+ m.cycle='CFGM Gestión Administrativa';m.edition=normalizeEdition({academicYear:'2026/2027',label:'Grupo A'},m.id);
+ const original=JSON.stringify(m);let n=0;const id=()=> 'edition-'+(++n);
+ const copy=forkModuleEdition(m,{academicYear:'2027/2028',label:'Grupo A',materials:['editorialDocs','portfolioDocs'],originals:true,plan:true},id);
+ assert.equal(copy.edition.parent,m.id);assert.equal(copy.edition.lineage,m.id);assert.notEqual(copy.id,m.id);assert.notEqual(copy.units[0].id,u.id);
+ assert.equal(copy.units[0].editorialDocs.length,u.editorialDocs.length);
+ assert.equal(copy.units[0].examDocs.length,0);assert.equal(copy.units[0].practiceDocs.length,0);
+ assert.notEqual(copy.units[0].portfolioDocs[0].id,u.portfolioDocs[0].id);assert.deepEqual(copy.gradeBook.plan.students,[]);assert.deepEqual(copy.gradeBook.records,[]);
+ assert.equal(copy.units[0].production.choices.portfolio,copy.units[0].portfolioDocs[0].id);assert.equal(copy.units[0].production.choices.exam,undefined);
+ assert.deepEqual(copy.units[0].production.reviews,{});assert.equal(copy.approved,false);
+ copy.units[0].editorialDocs[0].doc.title='Otro curso';assert.equal(JSON.stringify(m),original);
+ const empty=forkModuleEdition(m,{academicYear:'2027/2028',label:'Grupo B',materials:[],originals:false,plan:false},id);
+ assert.equal(empty.units[0].editorialDocs.length,0);assert.equal(empty.assetInventory,'');assert.equal(empty.gradeBook.plan,null);
+ const imported=reuseEditionMaterials(m,u,empty,empty.units[0],['portfolioDocs'],id,validate);
+ assert.equal(imported.added,1);assert.equal(empty.units[0].portfolioDocs.length,0);
+ assert.notEqual(imported.unit.portfolioDocs[0].id,u.portfolioDocs[0].id);
+ empty.units[0]=imported.unit;
+ assert.equal(reuseEditionMaterials(m,u,empty,empty.units[0],['portfolioDocs'],id,validate).added,0);
+ assert.throws(()=>normalizeEdition({academicYear:'2026/2028'},m.id),/consecutivos/);
 });
