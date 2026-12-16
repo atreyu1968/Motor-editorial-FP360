@@ -413,3 +413,33 @@ export function settleApiEntry(raw,id,usage,rate){
  }
  return normalizeApiLedger(l);
 }
+
+
+// Coverage of the official catalogue against confirmed unit curricula.
+// A reference assignment is not evidence of achievement or material approval.
+export function catalogueCoverage(m,record){
+ if(!record||!Array.isArray(record.outcomes)||!Array.isArray(m.units))throw Error('Catálogo o módulo no válido.');
+ const rows=record.outcomes.flatMap(r=>r.criteria.map(c=>({id:c.id,ra:r.id,raText:r.text,text:c.text,units:[]})));
+ const byId=new Map(rows.map(c=>[c.id,c]));
+ if(byId.size!==rows.length)throw Error('Criterios duplicados en catálogo.');
+ const issues=[];
+ for(const u of m.units){
+  if(!u.curriculum){issues.push({unitId:u.id,unit:u.unit,reason:'Sin ficha curricular confirmada'});continue;}
+  let outcomes;
+  try{outcomes=confirmedCurriculum(m,u);}catch{issues.push({unitId:u.id,unit:u.unit,reason:'Ficha curricular desactualizada'});continue;}
+  for(const r of outcomes)for(const c of r.criteria){
+   const official=byId.get(c.id);
+   if(!official||official.ra!==r.id||official.raText!==r.text||official.text!==c.text){
+    issues.push({unitId:u.id,unit:u.unit,criterion:c.id,reason:'No coincide con el texto literal del catálogo'});continue;
+   }
+   official.units.push({id:u.id,title:u.unit});
+  }
+ }
+ const hours=m.units.reduce((n,u)=>n+(Number.isFinite(Number(u.hours))&&Number(u.hours)>0?Number(u.hours):0),0);
+ const ras=record.outcomes.map(r=>{
+  const list=rows.filter(c=>c.ra===r.id);
+  return {id:r.id,text:r.text,total:list.length,assigned:list.filter(c=>c.units.length).length,criteria:list};
+ });
+ const assigned=rows.filter(c=>c.units.length).length;
+ return {code:record.code,title:record.title,partial:!!record.raHours,total:rows.length,assigned,unassigned:rows.length-assigned,repeated:rows.filter(c=>c.units.length>1).length,hours,hoursAnnual:record.hoursAnnual??null,ras,issues};
+}
