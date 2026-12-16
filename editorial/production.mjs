@@ -630,3 +630,63 @@ export async function buildExamRosterZip(m,unitId,bankVersion,attempt,scope,stud
  if(bytes.byteLength>48*1024*1024)throw Error('ZIP de exámenes superior a 48 MiB.');
  return {bytes,entries,stamp:task.stamp};
 }
+
+
+// An academic edition is independent: reuse copies, not mutable cross-course links.
+export const editionMaterialFields=['editorialDocs','practiceDocs','portfolioDocs','examDocs'];
+export function normalizeEdition(raw,id){
+ const value=raw??{};
+ const academicYear=String(value.academicYear??'').trim(),label=String(value.label??'').trim();
+ if(academicYear&&!/^(20\d{2})\/(20\d{2})$/.test(academicYear))throw Error('Curso académico: AAAA/AAAA.');
+ if(academicYear&&Number(academicYear.slice(5))!==Number(academicYear.slice(0,4))+1)throw Error('Los años del curso académico deben ser consecutivos.');
+ if(label.length>100)throw Error('Nombre de edición demasiado largo.');
+ const lineage=String(value.lineage||id),parent=String(value.parent||'');
+ if(!validId(lineage)||parent&&!validId(parent))throw Error('Identificador de edición inválido.');
+ return {academicYear,label,lineage,parent};
+}
+export function forkModuleEdition(source,options,newId){
+ const base=normalizeEdition(source.edition,source.id);
+ const edition=normalizeEdition({academicYear:options.academicYear,label:options.label,lineage:base.lineage,parent:source.id},source.id);
+ if(!edition.academicYear||!edition.label)throw Error('Indica curso académico y nombre de edición.');
+ const fields=options.materials??[];
+ if(!Array.isArray(fields)||new Set(fields).size!==fields.length||fields.some(k=>!editionMaterialFields.includes(k)))throw Error('Selección de materiales inválida.');
+ const m=structuredClone(source),seen=new Set([source.id,...source.units.map(u=>u.id),...source.units.flatMap(u=>editionMaterialFields.flatMap(k=>(u[k]||[]).map(r=>r.id)))]);
+ const fresh=()=>{const id=newId();if(!validId(id)||id.length>60||seen.has(id))throw Error('Identificador nuevo inválido.');seen.add(id);return id;};
+ m.id=fresh();m.edition=edition;m.approved=false;
+ if(!options.originals){m.assetInventory='';m.identity='ask';m.assets='';}
+ for(const u of m.units){
+  u.id=fresh();const ids=new Map();
+  for(const field of editionMaterialFields){
+   u[field]=fields.includes(field)?(u[field]||[]).map(r=>{const id=fresh();ids.set(r.id,id);return {...r,id};}):[];
+  }
+  u.production={choices:Object.fromEntries(Object.entries(u.production?.choices||{}).filter(([,id])=>ids.has(id)).map(([key,id])=>[key,ids.get(id)])),reviews:{},contextReview:''};
+  u.batch=null;u.marks=[];u.edits={};u.current='context';
+ }
+ const plan=options.plan&&m.gradeBook?.plan?{...m.gradeBook.plan,students:[]}:null;
+ m.gradeBook={plan,records:[]};if(plan)validatePlanForModule(plan,m);
+ m.apiLedger={limit:0,budget:0,rates:[],entries:[]};
+ return m;
+}
+// Import selected material snapshots into an existing edition. Do not copy grades,
+// selections, prompts, batches or approvals. Exact matching curriculum and unit.
+export function reuseEditionMaterials(source,sourceUnit,target,targetUnit,fields,newId,validateEditorial){
+ if(source.id===target.id||!source.code||source.code!==target.code||source.cycle!==target.cycle||source.module.trim()!==target.module.trim()||sourceUnit.unit.trim()!==targetUnit.unit.trim())throw Error('Se requiere el mismo módulo y título de unidad en dos ediciones distintas.');
+ if(JSON.stringify(confirmedCurriculum(source,sourceUnit))!==JSON.stringify(confirmedCurriculum(target,targetUnit)))throw Error('Las fichas RA/CE no coinciden literalmente.');
+ if(!Array.isArray(fields)||!fields.length||new Set(fields).size!==fields.length||fields.some(k=>!editionMaterialFields.includes(k)))throw Error('Selecciona tipos de materiales.');
+ const copy=structuredClone(targetUnit),seen=new Set(target.units.flatMap(u=>editionMaterialFields.flatMap(k=>(u[k]||[]).map(r=>r.id))));
+ let added=0;
+ for(const field of fields){
+  const max=field==='examDocs'?20:30,collection=copy[field]||[];
+  for(const r of sourceUnit[field]||[]){
+   if(collection.some(x=>JSON.stringify(x.doc)===JSON.stringify(r.doc)))continue;
+   const def=definitions.find(d=>field==='editorialDocs'?d.source==='editorial'&&d.id===r.doc.type:field==='practiceDocs'?d.id==='practice':field==='portfolioDocs'?d.id==='portfolio':d.id==='exam');
+   if(!def)throw Error('Tipo de recurso no admitido.');
+   validateSelected(def,r,target,copy,validateEditorial);
+   if(collection.length>=max)throw Error('Historial lleno: '+field);
+   const id=newId();if(!validId(id)||id.length>60||seen.has(id)||id===r.id)throw Error('Identificador nuevo inválido.');
+   seen.add(id);collection.push({...structuredClone(r),id});added++;
+  }
+  copy[field]=collection;
+ }
+ return {unit:copy,added};
+}
