@@ -55,7 +55,7 @@ class Blocks(HTMLParser):
 
 CODE=re.compile(r"^C[oó]digo\s*:\s*(\d{4})\.?$",re.I)
 TITLE=re.compile(r"^M[oó]dulo profesional\s*:\s*(.+?)\.?$",re.I)
-RA=re.compile(r"^(\d{1,2})\.\s*(.+)")
+RA=re.compile(r"^(\d{1,2})(?:\.|(?=\s))\s*(.+)")
 CE=re.compile(r"^([a-zñ])\)\s*(.+)",re.I)
 RA_HEADER=re.compile(r"^Resultados de aprendizaje y criterios de evaluaci[oó]n[.:]?$",re.I)
 CE_HEADER=re.compile(r"\s*Criterios de evaluaci[oó]n\s*:\s*$",re.I)
@@ -132,12 +132,13 @@ def main():
   modules=[]
   for code,source in spec:
    item=parse_module(pages[source],code);item["source"]=provenance[source]["url"]
+   print(key,code,item["title"],len(item["outcomes"]),sum(len(r["criteria"]) for r in item["outcomes"]),flush=True)
    if code=="0441" and (len(item["outcomes"])!=5 or sum(len(r["criteria"]) for r in item["outcomes"])!=41):raise ValueError("0441: RA/CE no coinciden con la comprobación de referencia 5/41")
    for year,distribution in enumerate(DISTRIBUTION[key],1):
     if int(code) in distribution:
      item["year"]=f"{year}.º";item["hoursAnnual"]=distribution[int(code)]
    if "hoursAnnual" not in item:raise ValueError(f"{key}/{code}: falta distribución de referencia")
-   if code=="1713":item["note"]="El BOE imprime dos criterios a) en RA5; RA5.a-2 identifica internamente el segundo sin alterar su texto."
+   if code=="1713" and any(c["id"]=="RA5.a-2" for r in item["outcomes"] for c in r["criteria"]):item["note"]="El BOE imprime dos criterios a) en RA5; RA5.a-2 identifica internamente el segundo sin alterar su texto."
    modules.append(item)
   cycles.append({"id":key,"title":title,"modules":modules})
  catalog={"schema":"fp360.curriculum.adg.v1","family":"Administración y Gestión","retrieved":datetime.date.today().isoformat(),"scope":"Enseñanzas mínimas estatales; contrastar concreción autonómica y programación","regional":CANARIAS,"sources":provenance,"cycles":cycles}
