@@ -39,6 +39,36 @@ try{
  await page.screenshot({path:path.join(out,'escritorio-1366.png'),fullPage:true});
  const open=async key=>{await nav.locator('button[data-view="'+key+'"]').click();assert.equal(await page.locator('[data-workspace]:visible').count(),1);assert.equal(await page.locator('[data-workspace="'+key+'"]').isVisible(),true)};
  for(const key of ['library','module','unit','identity','materials','prompts','editorial','practice','production','portfolio','exam','grade','review','api','security','help'])await open(key);
+ // Switching modes is only a presentation and permission change.
+ await open('api');
+ assert.equal(await page.locator('#aiSend').isVisible(),false);
+ assert.equal(await page.locator('#credentialRows').isVisible(),false);
+ assert.equal(await page.locator('#manualPromptCopy').isVisible(),true);
+ const projectBeforeMode=await page.evaluate(()=>JSON.stringify(state));
+ await page.locator('#aiPrompt').fill('BORRADOR DE CAMBIO DE MODALIDAD');
+ await page.locator('#workModeChange').click();
+ assert.equal(await page.locator('#workModeDialog').isVisible(),true);
+ await page.locator('#workModeApi').click();
+ assert.equal(await page.locator('#workModeDialog').isVisible(),false);
+ assert.equal(await page.locator('#aiSend').isVisible(),true);
+ assert.equal(await page.locator('#credentialRows').isVisible(),true);
+ assert.equal(await page.locator('#manualPromptCopy').isVisible(),false);
+ assert.equal(await nav.locator('button[data-view="prompts"]').isVisible(),false);
+ await page.locator('#navSearch').fill('prompts');await page.locator('#navSearch').fill('');
+ assert.equal(await nav.locator('button[data-view="prompts"]').isVisible(),false);
+ assert.equal(await page.locator('#aiPrompt').inputValue(),'BORRADOR DE CAMBIO DE MODALIDAD');
+ await page.screenshot({path:path.join(out,'modo-api.png'),fullPage:true});
+ await page.locator('#workModeChange').click();await page.locator('#workModeManual').click();
+ assert.equal(await page.locator('#aiSend').isVisible(),false);
+ assert.equal(await nav.locator('button[data-view="prompts"]').isVisible(),true);
+ assert.equal(await page.locator('#aiPrompt').inputValue(),'BORRADOR DE CAMBIO DE MODALIDAD');
+ assert.equal(await page.evaluate(()=>JSON.stringify(state)),projectBeforeMode);
+ const denied=await page.evaluate(async()=>{try{await trackedApiGenerate({},'generation');return false;}catch(e){return String(e).includes('modo manual');}});
+ assert.equal(denied,true);
+ await page.locator('#aiPrompt').fill('');
+ await page.screenshot({path:path.join(out,'modo-manual.png'),fullPage:true});
+ checks.push('Modalidades manual/API: selector, controles adaptativos, bloqueo de envío y conservación de borradores y proyecto');
+
  await open('editorial');await page.locator('#edInput').fill('Borrador de auditoría');
  await open('portfolio');await open('editorial');assert.equal(await page.locator('#edInput').inputValue(),'Borrador de auditoría');
  await page.locator('#edInput').fill('');
@@ -354,6 +384,7 @@ try{
  assert.equal(await page.locator('#moduleTeacher').isDisabled(),true);
  await page.screenshot({path:path.join(out,'control-modulo.png'),fullPage:true});
  checks.push('Control del módulo: todas las unidades, navegación, informe reservado e inmutabilidad');
+ await page.locator('#workModeChange').click();await page.locator('#workModeApi').click();
  await page.getByText('Plan de producción y previsión de peticiones',{exact:true}).click();
  await page.locator('#modulePlanBatch').fill('10');
  await page.locator('#modulePlanBatch').dispatchEvent('change');
@@ -366,6 +397,7 @@ try{
  assert.equal(plannedReport.schema,'fp360.module.plan.v1');assert.equal(plannedReport.batchSize,10);
  assert.equal(plannedReport.units.length,controlModule.units.length);
  checks.push('Plan de producción: previsión editable y exportación reservada');
+ await page.locator('#workModeChange').click();await page.locator('#workModeManual').click();
 
  const expectedStep=await page.evaluate(async()=>window.FP360PRODUCTION.nextModuleAction(M(),await window.FP360PRODUCTION.inspectModuleProduction(M(),validateEditorial)));
  if(['context','selection','identity'].includes(expectedStep.kind)){
