@@ -1855,6 +1855,32 @@ function makeEditionPanel(){
  }catch(e){notice(String(e),true);}};
  return panel;
 }
+let automaticBackupBusy=false;
+async function automaticBackupTick(){
+ if(!native||!nativeReady||automaticBackupBusy||restoreBusy||prodBusy||aiBusy||rvBusy||assetBusy||gbBusy||pdfBusy||prBusy||pfBusy||exBusy)return;
+ automaticBackupBusy=true;
+ try{await writeQueue;if(saveFailed)return;const done=await native('auto_backup_tick');if(done)await refreshBackupSettings();}catch(e){if($('autoBackupStatus'))$('autoBackupStatus').textContent='Error en copia automática: '+String(e);}finally{automaticBackupBusy=false;}
+}
+async function refreshBackupSettings(){
+ if(!native||!$('autoBackupStatus'))return;
+ try{const p=await native('auto_backup_status');$('autoBackupEnabled').checked=p.enabled;$('autoBackupInterval').value=String(p.intervalDays);$('autoBackupKeep').value=p.keep;$('autoBackupStatus').textContent=(p.enabled?'Activadas':'Desactivadas')+' · Última copia: '+(p.lastBackup?new Date(p.lastBackup*1000).toLocaleString('es-ES'):'ninguna');}catch(e){$('autoBackupStatus').textContent=String(e);}
+}
+function makeBackupPanel(){
+ const panel=makeEl('div','note');panel.append(makeEl('h3','','Copias automáticas locales'),makeEl('p','muted','Se realizan al abrir la aplicación y se comprueba cada 15 minutos mientras permanece abierta. Se conservan en automatic-backups del directorio de datos de FP360. Contienen datos reservados sin cifrado propio: habilita solo en un perfil y almacenamiento autorizados. No sustituyen una copia en otro soporte.'));
+ const label=makeEl('label'),enabled=makeEl('input');enabled.type='checkbox';enabled.id='autoBackupEnabled';label.append(enabled,document.createTextNode(' Activar copias automáticas'));panel.append(label);
+ const interval=makeEl('select');interval.id='autoBackupInterval';opt(interval,'1','Diaria');opt(interval,'7','Semanal');const il=makeEl('label','','Frecuencia');il.htmlFor=interval.id;
+ const keep=makeEl('input');keep.id='autoBackupKeep';keep.type='number';keep.min=1;keep.max=30;keep.step=1;keep.value=7;const kl=makeEl('label','','Copias automáticas a conservar (1–30)');kl.htmlFor=keep.id;
+ const save=makeEl('button','secondary','Guardar política de copias');save.id='autoBackupSave';save.disabled=!native;
+ const status=makeEl('p','muted');status.id='autoBackupStatus';panel.append(il,interval,kl,keep,save,status);
+ save.onclick=async()=>{if(!native||automaticBackupBusy||restoreBusy||prodBusy||aiBusy||gbBusy)return;try{
+  if(!keep.value||!keep.checkValidity())throw Error('Retención no válida.');
+  if(enabled.checked&&!confirm('Las copias contienen la biblioteca completa y los originales, con datos reservados sin cifrado propio. Se eliminarán las copias automáticas más antiguas según la retención elegida. ¿Activar?'))return;
+  await native('auto_backup_settings',{enabled:enabled.checked,intervalDays:Number(interval.value),keep:Number(keep.value)});
+  await refreshBackupSettings();await automaticBackupTick();
+ }catch(e){status.textContent=String(e);}};
+ if(!native)status.textContent='Disponible en Windows.';
+ return panel;
+}
 function mountWorkspace(){
  const main=document.querySelector('main'),settings=$('settings'),right=main.querySelector('section:not(#settings)');
  const lib=settings.children[0],module=settings.children[1],unit=settings.children[2],materials=settings.children[3];
@@ -1866,7 +1892,7 @@ function mountWorkspace(){
  const dbBar=makeEl('div','bar');backupButton.textContent='Exportar biblioteca completa (SQLite)';restoreButton.textContent='Restaurar / sustituir biblioteca';dbBar.append(backupButton,restoreButton);safety.append(dbBar);
  const portable=makeEl('div','note');portable.append(makeEl('h3','','Trasladar proyectos a otra instalación'),makeEl('p','muted','Exporta un módulo con originales y maestros, o incorpora módulos de otra copia sin sustituir la biblioteca. Las claves API no viajan. Los archivos son reservados; guarda las copias en almacenamiento seguro.'));
  const evalLabel=makeEl('label'),includeEval=makeEl('input');includeEval.type='checkbox';includeEval.id='portableEvaluation';evalLabel.append(includeEval,document.createTextNode(' Incluir alumnado, calificaciones e historial de consumo (solo traslado privado)'));portable.append(evalLabel);
- const exportModule=makeEl('button','','Exportar módulo activo'),mergeModule=makeEl('button','secondary','Incorporar módulos de otra instalación');exportModule.id='portableExport';mergeModule.id='portableImport';exportModule.disabled=mergeModule.disabled=!native;exportModule.onclick=()=>portableAction(false);mergeModule.onclick=()=>portableAction(true);const portableBar=makeEl('div','bar');portableBar.append(exportModule,mergeModule);portable.append(portableBar);safety.append(portable);
+ const exportModule=makeEl('button','','Exportar módulo activo'),mergeModule=makeEl('button','secondary','Incorporar módulos de otra instalación');exportModule.id='portableExport';mergeModule.id='portableImport';exportModule.disabled=mergeModule.disabled=!native;exportModule.onclick=()=>portableAction(false);mergeModule.onclick=()=>portableAction(true);const portableBar=makeEl('div','bar');portableBar.append(exportModule,mergeModule);portable.append(portableBar);safety.append(portable,makeBackupPanel());
  if(!native){backupButton.disabled=true;restoreButton.disabled=true;safety.append(makeEl('p','note warn','Modo navegador: la copia y restauración SQLite requieren la aplicación Windows.'))}
  const jsonBar=makeEl('div','bar');jsonBar.style.marginTop='12px';jsonBar.append($('exportProject'),$('importProject'),$('importFile'));safety.append(jsonBar);
  const strip=makeEl('div');strip.id='projectStrip';const ctx=makeEl('div','context-grid');
@@ -1984,6 +2010,9 @@ async function boot(){
  catch(e){nativeReady=false;console.error(e);}
  finally{fill();document.body.inert=false;}
  await refreshCredentialStatus(true);
+ await refreshBackupSettings();
+ await automaticBackupTick();
+ setInterval(automaticBackupTick,15*60*1000);
  await runNativeSmoke();
 }
 boot().catch(e=>console.error(e));
