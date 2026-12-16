@@ -46,23 +46,34 @@ with sqlite3.connect(p) as c:
 '@ | python -
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic SQLite creation failed.' }
 $before=Hash $db
-$expected=Hash $exe
+$expectedJson=python (Join-Path $PSScriptRoot 'expected-bundle-hashes.py') $exe
+if ($LASTEXITCODE -ne 0) { throw 'Cannot derive exact per-bundle hashes.' }
+$expected=$expectedJson | ConvertFrom-Json
+if ((Hash $exe) -ne $expected.raw) { throw 'Raw executable changed.' }
+$expectedJson | Set-Content -LiteralPath (Join-Path $Output 'expected-hashes.json') -Encoding utf8
+Write-Host "Expected NSIS SHA256: $($expected.nsis)"
+Write-Host "Expected MSI SHA256: $($expected.msi)"
 # Install previous verified NSIS build, then upgrade in the same directory.
 $oldExit=Invoke-Checked $old "/S /D=$install"
 $oldApp=OneFile $install 'motor-editorial-fp360.exe'
-if ((Hash $oldApp) -eq $expected) { throw 'Old and new executable are unexpectedly identical.' }
+$oldHash=Hash $oldApp
+if ($oldHash -eq $expected.nsis) { throw 'Old and new executable are unexpectedly identical.' }
 if ((Hash $db) -ne $before) { throw 'Previous installer changed SQLite fixture.' }
 $newExit=Invoke-Checked $new "/S /D=$install"
 $newApp=OneFile $install 'motor-editorial-fp360.exe'
-if ((Hash $newApp) -ne $expected) { throw 'Updated executable does not match the build.' }
+$newHash=Hash $newApp
+Write-Host "Installed NSIS SHA256: $newHash"
+if ($newHash -ne $expected.nsis) { throw "Updated executable does not match expected NSIS binary: $newHash" }
 if ((Hash $db) -ne $before) { throw 'Upgrade changed SQLite fixture.' }
 # Administrative extraction validates MSI contents without installing a second product.
 $msiExit=Invoke-Checked 'msiexec.exe' "/a `"$msi`" /qn TARGETDIR=`"$extract`" /l*v `"$folder\msi.log`"" @(0,3010)
 $msiApp=OneFile $extract 'motor-editorial-fp360.exe'
-if ((Hash $msiApp) -ne $expected) { throw 'Extracted MSI executable does not match the build.' }
+$msiHash=Hash $msiApp
+Write-Host "Extracted MSI SHA256: $msiHash"
+if ($msiHash -ne $expected.msi) { throw "Extracted MSI executable does not match expected MSI binary: $msiHash" }
 $report=[ordered]@{
- status='PASS'; previous='0.25.0'; current='0.27.1'; nsis_previous_exit=$oldExit;nsis_upgrade_exit=$newExit;msi_extract_exit=$msiExit;
- executable_sha256=$expected;sqlite_before=$before;sqlite_after=(Hash $db);
+ status='PASS'; previous='0.25.0'; current='0.27.2'; nsis_previous_exit=$oldExit;nsis_upgrade_exit=$newExit;msi_extract_exit=$msiExit;
+ raw_executable_sha256=$expected.raw;nsis_expected_sha256=$expected.nsis;nsis_installed_sha256=$newHash;msi_expected_sha256=$expected.msi;msi_extracted_sha256=$msiHash;previous_executable_sha256=$oldHash;marker_offset=$expected.marker_offset;sqlite_before=$before;sqlite_after=(Hash $db);
  limitations=@('Synthetic SQLite fixture; native WebView2 smoke, not an interactive human test.','MSI administrative extraction, not interactive installation.','No production data, no digital signature certification.')
 }
 
@@ -76,7 +87,7 @@ $nativeFile=Join-Path $folder 'native.json'
 if (Test-Path $nativeFile) { Copy-Item -LiteralPath $nativeFile -Destination (Join-Path $Output 'webview2.json') }
 if ($proc.ExitCode -ne 0 -or -not (Test-Path $nativeFile)) { throw "Native test failed: $($proc.ExitCode)" }
 $nativeReport=Get-Content -LiteralPath $nativeFile -Raw | ConvertFrom-Json
-if ($nativeReport.status -ne 'PASS' -or $nativeReport.version -ne '0.27.1') { throw 'Native audit not passed.' }
+if ($nativeReport.status -ne 'PASS' -or $nativeReport.version -ne '0.27.2') { throw 'Native audit not passed.' }
 $report.native='PASS'
 $report | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Output 'instalacion.json') -Encoding utf8
 Write-Host 'Installer and upgrade smoke checks passed.'

@@ -1,5 +1,5 @@
 # Motor Editorial FP360 · Guía rápida del profesorado
-**Alfa 0.27.1 — uso piloto, no distribución general**
+**Alfa 0.27.2 — uso piloto, no distribución general**
 
 ## 1. Proyecto
 Crea módulo y unidad. Introduce código, fuentes, contenidos y supuesto profesional común. En Unidad didáctica confirma una ficha de RA/CE literales: contrasta los textos con la norma aplicable y la programación aprobada. Selecciona los recursos necesarios. En Identidad y originales importa portadas, cabeceras, pies, originales panorámicos y guía; revisa y aprueba. Conserva los archivos originales.

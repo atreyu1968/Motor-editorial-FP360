@@ -1,7 +1,7 @@
 """Assemble only after all required CI jobs pass; no private data or raw executable."""
 import hashlib, json, os, shutil
 from pathlib import Path
-VERSION="0.27.1"
+VERSION="0.27.2"
 def read(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 def one(root, pattern):
@@ -16,6 +16,8 @@ if pilot.get("status")!="PASS" or editorial.get("status")!="PASS_AUTOMATED" or i
 native=read("candidate-input/install/webview2.json")
 if native.get("status")!="PASS" or native.get("version")!=VERSION or installer.get("native")!="PASS":
     raise RuntimeError("Native WebView2 gate not passed")
+if installer["nsis_expected_sha256"]!=installer["nsis_installed_sha256"] or installer["msi_expected_sha256"]!=installer["msi_extracted_sha256"]:
+    raise RuntimeError("Per-bundle executable hash mismatch")
 if installer["sqlite_before"]!=installer["sqlite_after"]:
     raise RuntimeError("SQLite fixture changed")
 out=Path("candidate-output")
