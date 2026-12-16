@@ -362,3 +362,54 @@ export function planModuleProduction(m,reports,batchSize=20){
  const tasks=units.flatMap(u=>u.tasks);
  return {schema:'fp360.module.plan.v1',module:m.module,batchSize,units,totals:{tasks:tasks.length,reviewed:tasks.filter(t=>t.mode==='reviewed').length,reuse:tasks.filter(t=>t.mode==='reuse').length,review:tasks.filter(t=>t.mode==='review').length,generate:tasks.filter(t=>t.mode==='generate').length,local:tasks.filter(t=>t.mode==='local').length,estimatedRequests:tasks.reduce((n,t)=>n+(t.requests??0),0),unestimated:tasks.filter(t=>t.requests===null).length},limitations:['Estimación de peticiones iniciales, no coste ni consumo de tokens.','No incluye reintentos, revisiones ni creación de originales. HTML y SCORM se cuentan por separado si faltan ambos.','Diapositivas, láminas y ejercicios editoriales son objetivos orientativos. Los maestros existentes no se regeneran automáticamente.']};
 }
+
+
+// Local module API ledger: no keys, prompts, responses or learner data.
+const API_PROVIDERS=['OpenAI','Gemini','DeepSeek'];
+const apiNumber=(v,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=max;
+const apiModel=v=>typeof v==='string'&&/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/.test(v);
+const apiTokens=v=>v==null?null:Number.isSafeInteger(v)&&v>=0?v:null;
+export function normalizeApiLedger(raw){
+ if(raw==null)return {limit:0,budget:0,rates:[],entries:[]};
+ if(!raw||!Number.isInteger(raw.limit)||!apiNumber(raw.limit,100000)||!apiNumber(raw.budget,1000000)||!Array.isArray(raw.rates)||raw.rates.length>100||!Array.isArray(raw.entries)||raw.entries.length>10000)throw Error('Registro API inválido.');
+ const rates=raw.rates.map(r=>{
+  if(!API_PROVIDERS.includes(r.provider)||!apiModel(r.model)||!apiNumber(r.input,1000000)||!apiNumber(r.output,1000000))throw Error('Tarifa API inválida.');
+  return {provider:r.provider,model:r.model,input:r.input,output:r.output};
+ });
+ const keys=rates.map(r=>r.provider+'/'+r.model);if(new Set(keys).size!==keys.length)throw Error('Tarifa duplicada.');
+ const seen=new Set(),entries=raw.entries.map(e=>{
+  if(!validId(e.id)||seen.has(e.id)||!validId(e.unitId)||!API_PROVIDERS.includes(e.provider)||!apiModel(e.model)||!['generation','review'].includes(e.source)||!['pending','received','unknown'].includes(e.status)||!Number.isFinite(Date.parse(e.date))||!(/^[a-f0-9]{64}$/).test(e.fingerprint))throw Error('Entrada API inválida.');
+  seen.add(e.id);
+  const inputTokens=apiTokens(e.inputTokens),outputTokens=apiTokens(e.outputTokens),totalTokens=apiTokens(e.totalTokens);
+  const cost=e.cost==null?null:e.cost;
+  if(cost!==null&&!apiNumber(cost,1e12))throw Error('Coste API inválido.');
+  return {id:e.id,unitId:e.unitId,provider:e.provider,model:e.model,source:e.source,status:e.status,date:e.date,fingerprint:e.fingerprint,inputTokens,outputTokens,totalTokens,cost};
+ });
+ return {limit:raw.limit,budget:raw.budget,rates,entries};
+}
+export function apiLedgerSummary(ledger){
+ const l=normalizeApiLedger(ledger);
+ return {requests:l.entries.length,input:l.entries.reduce((n,e)=>n+(e.inputTokens??0),0),output:l.entries.reduce((n,e)=>n+(e.outputTokens??0),0),total:l.entries.reduce((n,e)=>n+(e.totalTokens??0),0),knownCost:l.entries.reduce((n,e)=>n+(e.cost??0),0),unknown:l.entries.filter(e=>e.cost===null).length,pending:l.entries.filter(e=>e.status==='pending').length};
+}
+export async function prepareApiEntry(raw,{id,unitId,provider,model,source,prompt,maxTokens,date}){
+ const l=normalizeApiLedger(raw),summary=apiLedgerSummary(l);
+ if(l.entries.length>=10000||l.limit&&summary.requests>=l.limit)throw Error('Límite local de peticiones alcanzado.');
+ if(l.budget&&summary.knownCost>=l.budget)throw Error('Umbral de coste conocido alcanzado.');
+ const rate=l.rates.find(r=>r.provider===provider&&r.model===model)||null;
+ const fingerprint=await hash([provider,model,prompt,maxTokens]);
+ const entry={id,unitId,provider,model,source,status:'pending',date,fingerprint,inputTokens:null,outputTokens:null,totalTokens:null,cost:null};
+ const next=normalizeApiLedger({...l,entries:[...l.entries,entry]});
+ return {next,entry,rate,duplicate:l.entries.some(e=>e.fingerprint===fingerprint),unknown:summary.unknown,knownCost:summary.knownCost,budget:l.budget};
+}
+export function settleApiEntry(raw,id,usage,rate){
+ const l=normalizeApiLedger(raw),e=l.entries.find(e=>e.id===id);
+ if(!e||e.status!=='pending')throw Error('Petición no pendiente.');
+ e.status=usage?'received':'unknown';
+ if(usage){
+  e.inputTokens=apiTokens(usage.inputTokens);e.outputTokens=apiTokens(usage.outputTokens);e.totalTokens=apiTokens(usage.totalTokens);
+  // Gemini thinking/other tokens may be in total but not in candidate output.
+  // Never claim a complete cost if the token categories do not reconcile.
+  if(rate&&e.inputTokens!==null&&e.outputTokens!==null&&e.totalTokens!==null&&e.totalTokens===e.inputTokens+e.outputTokens)e.cost=(e.inputTokens*rate.input+e.outputTokens*rate.output)/1000000;
+ }
+ return normalizeApiLedger(l);
+}
