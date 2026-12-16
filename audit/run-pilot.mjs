@@ -96,6 +96,67 @@ try{
   await catPage.screenshot({path:path.join(out,'catalogo-adg.png'),fullPage:true});
   checks.push('Catálogo ADG: cuatro ciclos, 68 entradas, selección literal 0441, filtro de curso, cobertura y persistencia sin aprobación');
  }finally{await catPage.close();}
+ // Separate synthetic project: create plan without a roster, add students,
+ // grade original evidence and render the private automatic draft ZIP.
+ const gradePage=await browser.newPage({acceptDownloads:true});
+ try{
+  await gradePage.goto('http://127.0.0.1:'+server.address().port+'/');
+  await gradePage.waitForFunction(()=>document.getElementById('workspaceNav'));
+  const fixture=pilot();
+  await gradePage.evaluate(({m,u,portfolio})=>{
+   u.curriculum={module:m.module,source:m.sources,outcomes:portfolio.outcomes};
+   Object.assign(u,FP360VISUAL.curriculumText(u.curriculum),{selected:['portfolio','test','grade'],activityCount:4,questionCount:8});
+   m.gradeBook={plan:null,records:[]};state=normalize({version:1,modules:[m],mid:m.id,uid:u.id});fill();showWorkspace('grade');
+  },fixture);
+  assert.equal(await gradePage.locator('#autoOpen').isDisabled(),true);
+  await gradePage.getByText('Crear plan de evaluación desde las unidades',{exact:true}).click();
+  await gradePage.locator('#rosterPlan').click();
+  assert.equal(JSON.parse(await gradePage.locator('#gbPlan').inputValue()).students.length,0);
+  const accept=d=>d.accept();gradePage.on('dialog',accept);
+  await gradePage.locator('#gbSave').click();
+  await gradePage.locator('#rosterInput').fill('codigo;grupo;nombre\nFICTICIO_A;Grupo piloto;NOMBRE_FICTICIO_RESERVADO\nFICTICIO_B;Grupo piloto');
+  await gradePage.locator('#rosterAdd').click();
+  assert.match(await gradePage.locator('#rosterStatus').innerText(),/2 alumnos/);
+  const evidence=await gradePage.evaluate(()=>{
+   const r=U().examDocs[0],a=FP360EXAM.assignExam(r.doc,r.id,'FICTICIO_A',1);
+   return {schema:'fp360.portfolio.evidence.v1',version:a.version,student:'FICTICIO_A',finished:true,answers:a.questions.map(q=>({id:q.id,value:q.correct})),updated:'2026-01-01T10:00:00Z'};
+  });
+  await gradePage.locator('#directKind').selectOption('exam');
+  await gradePage.locator('#directBank').selectOption('bank1');
+  await gradePage.locator('#directFiles').setInputFiles({name:'entrega-ficticia.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(evidence))});
+  await gradePage.locator('#directGradeRun').click();
+  await gradePage.waitForFunction(()=>document.getElementById('directGradeLog').textContent.includes('1 entregas incorporadas'));
+  assert.equal(await gradePage.evaluate(()=>M().gradeBook.records[0].verification),'recalculated');
+  const bytes=await gradePage.evaluate(async()=>{
+   const before=JSON.stringify(U().production),m=M(),V=FP360PRODUCTION;
+   const result=await V.runAutomaticProduction(m,validateEditorial,{batchSize:2,minimum:1,quota:2,attempts:2,minutes:20,penalty:.25,passPercent:50,noRepeat:true},{id:()=>{throw Error('No debe generar')},now:()=>'',persist:async()=>{throw Error('No debe escribir')},request:async()=>{throw Error('No debe llamar a API')}});
+   if(result.generated!==0||result.reused!==3)throw Error('Reutilización incorrecta');
+   const img=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').fillRect(0,0,w,h);return {data:c.toDataURL('image/jpeg',.9),width:w,height:h};};
+   const images={roles:{header:img(960,100),footer:img(960,70)},byName:{}};
+   const pack=await V.buildAutomaticDraftZip(m,validateEditorial,(x,t,aud)=>V.renderProductionTask(t,aud,m,images,window,{draft:true}));
+   if(JSON.stringify(U().production)!==before)throw Error('La producción automática no debe aprobar');
+   return Array.from(new Uint8Array(pack.bytes));
+  });
+  const draftZip=await JSZip.loadAsync(Buffer.from(bytes)),audit=JSON.parse(await draftZip.file('AUDITORIA.json').async('string'));assert.equal(audit.reviewed,false);
+  for(const entry of audit.packages){
+   const nested=await JSZip.loadAsync(await draftZip.file(entry.name).async('nodebuffer'));
+   const manifest=JSON.parse(await nested.file('MANIFIESTO.json').async('string'));
+   const unitZip=await JSZip.loadAsync(await nested.file(manifest.units[0].file).async('nodebuffer'));
+   if(entry.audience==='alumnado'){
+    const html=await unitZip.file('portfolio/portafolio.html').async('string');
+    assert.ok(!html.includes('SOLUCION_RESERVADA_PILOTO'));assert.ok(!html.includes('NOMBRE_FICTICIO_RESERVADO'));
+    assert.ok(!unitZip.file('portfolio/maestro_RESERVADO.json'));
+   }else{
+    const rules=await unitZip.file('grade/reglas_RESERVADO.json').async('string');
+    assert.ok(!rules.includes('NOMBRE_FICTICIO_RESERVADO'));assert.ok(!rules.includes('FICTICIO_A'));
+   }
+  }
+  await gradePage.reload();await gradePage.waitForFunction(()=>M().gradeBook.plan?.students.length===2&&M().gradeBook.records.length===1);
+  await gradePage.locator('#workspaceNav button[data-view="grade"]').click();
+  await gradePage.screenshot({path:path.join(out,'alumnado-calificacion.png'),fullPage:true});
+  gradePage.off('dialog',accept);
+  checks.push('Producción automática sin regenerar maestros, ZIP real reservado, plan sin alumnos, alta CSV y calificación original persistida');
+ }finally{await gradePage.close();}
  const sample=pilot();
  await open('portfolio');
  const pf=structuredClone(sample.portfolio);pf.module='Proyecto de auditoría UI';pf.unit='Unidad de auditoría UI';
