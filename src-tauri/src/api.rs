@@ -15,12 +15,23 @@ fn request_spec(provider:&str,model:&str,prompt:&str,max_tokens:u32)->R<(String,
  match provider{
   "OpenAI"=>Ok(("https://api.openai.com/v1/chat/completions".into(),json!({"model":model,"messages":messages,"max_completion_tokens":max_tokens,"store":false,"response_format":{"type":"json_object"}}))),
   "DeepSeek"=>Ok(("https://api.deepseek.com/chat/completions".into(),json!({"model":model,"messages":messages,"max_tokens":max_tokens,"response_format":{"type":"json_object"}}))),
+  "Anthropic"=>Ok(("https://api.anthropic.com/v1/messages".into(),json!({"model":model,"system":SYSTEM,"messages":[{"role":"user","content":prompt}],"max_tokens":max_tokens}))),
   "Gemini"=>Ok((format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"),json!({"systemInstruction":{"parts":[{"text":SYSTEM}]},"contents":[{"role":"user","parts":[{"text":prompt}]}],"generationConfig":{"maxOutputTokens":max_tokens,"responseMimeType":"application/json","candidateCount":1}}))),
   _=>Err("Proveedor no admitido.".into())
  }
 }
 fn extract(provider:&str,v:&Value)->R<Value>{
- let (content,input,output,total)=if provider=="Gemini"{
+ let (content,input,output,total)=if provider=="Anthropic"{
+  if v["stop_reason"]!="end_turn"{return Err("Claude devolvió una respuesta incompleta o bloqueada. Revisa el modelo y los tokens.".into())}
+  let parts=v["content"].as_array().ok_or("Claude no devolvió contenido.")?;
+  let content=parts.iter().filter(|p|p["type"]=="text").filter_map(|p|p["text"].as_str()).collect::<Vec<_>>().join("");
+  let u=&v["usage"];
+  let input=u["input_tokens"].as_u64().and_then(|n|n.checked_add(u["cache_creation_input_tokens"].as_u64().unwrap_or(0))).and_then(|n|n.checked_add(u["cache_read_input_tokens"].as_u64().unwrap_or(0)));
+  let output=u["output_tokens"].as_u64();
+  let total=input.zip(output).and_then(|(i,o)|i.checked_add(o));
+  // Cached tokens have different prices. Keep counts but mark cost incomplete.
+  (content,input,output,total)
+ }else if provider=="Gemini"{
   let c=v.pointer("/candidates/0").ok_or("Gemini no devolvió candidato.")?;
   if c["finishReason"]!="STOP"{return Err("Respuesta incompleta o bloqueada. Revisa modelo y límite de tokens.".into())}
   let parts=c.pointer("/content/parts").and_then(Value::as_array).ok_or("No hay contenido de texto.")?;
@@ -35,7 +46,7 @@ fn extract(provider:&str,v:&Value)->R<Value>{
  if content.trim().is_empty()||content.len()>2*1024*1024{return Err("Contenido vacío o demasiado grande.".into())}
  let parsed:Value=serde_json::from_str(&content).map_err(|_|"Respuesta no válida como JSON; no se ha importado.")?;
  if !parsed.is_object(){return Err("La respuesta debe ser un objeto JSON.".into())}
- Ok(json!({"text":content,"inputTokens":input,"outputTokens":output,"totalTokens":total}))
+ Ok(json!({"text":content,"inputTokens":input,"outputTokens":output,"totalTokens":total,"specialPricing":provider=="Anthropic"&&(v["usage"]["cache_creation_input_tokens"].as_u64().unwrap_or(0)>0||v["usage"]["cache_read_input_tokens"].as_u64().unwrap_or(0)>0)}))
 }
 #[tauri::command]
 pub async fn api_generate(app:tauri::AppHandle,provider:String,model:String,prompt:String,api_key:String,max_tokens:u32)->R<Value>{
@@ -46,7 +57,7 @@ pub async fn api_generate(app:tauri::AppHandle,provider:String,model:String,prom
  let client=reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
   .connect_timeout(Duration::from_secs(15)).timeout(Duration::from_secs(150)).build().map_err(|_|"No se pudo preparar la conexión HTTPS.")?;
  let req=client.post(url).json(&body);
- let req=if provider=="Gemini"{let mut h=reqwest::header::HeaderValue::from_str(&api_key).map_err(|_|"Clave inválida.")?;h.set_sensitive(true);req.header("x-goog-api-key",h)}else{req.bearer_auth(&api_key)};
+ let req=if provider=="Anthropic"{let mut h=reqwest::header::HeaderValue::from_str(&api_key).map_err(|_|"Clave inválida.")?;h.set_sensitive(true);req.header("x-api-key",h).header("anthropic-version","2023-06-01")}else if provider=="Gemini"{let mut h=reqwest::header::HeaderValue::from_str(&api_key).map_err(|_|"Clave inválida.")?;h.set_sensitive(true);req.header("x-goog-api-key",h)}else{req.bearer_auth(&api_key)};
  let mut res=req.send().await.map_err(|_|"Error de conexión o tiempo agotado. Consulta la cuenta del proveedor antes de repetir: puede haber consumo.")?;
  let status=res.status();
  if !status.is_success(){return Err(match status.as_u16(){401|403=>"Credenciales, permisos o acceso al modelo rechazados.".into(),429=>"Límite de cuota o de peticiones alcanzado.".into(),400|404=>format!("HTTP {}: comprueba el identificador de modelo y su compatibilidad con JSON.",status.as_u16()),_=>format!("Proveedor devolvió HTTP {}. No se reintenta automáticamente.",status.as_u16())})}
@@ -69,6 +80,15 @@ mod tests{
   assert!(request_spec("DeepSeek","m","JSON",0).is_err());
   let (url,b)=request_spec("Gemini","model-1","JSON",1024).unwrap();assert!(url.ends_with("/model-1:generateContent"));assert_eq!(b["generationConfig"]["responseMimeType"],"application/json");
   assert_eq!(request_spec("DeepSeek","m","JSON",1024).unwrap().1["max_tokens"],1024);
+ }
+ #[test]fn anthropic_messages_and_usage(){
+  let (url,b)=request_spec("Anthropic","claude-fixture","JSON",2048).unwrap();
+  assert_eq!(url,"https://api.anthropic.com/v1/messages");assert_eq!(b["system"],SYSTEM);assert_eq!(b["max_tokens"],2048);assert_eq!(b["messages"][0]["role"],"user");assert!(b.get("response_format").is_none());
+  let mut v=json!({"stop_reason":"end_turn","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"{\"ok\":true}"}],"usage":{"input_tokens":20,"output_tokens":10,"cache_read_input_tokens":40}});
+  let out=extract("Anthropic",&v).unwrap();assert_eq!(out["inputTokens"],60);assert_eq!(out["totalTokens"],70);assert_eq!(out["specialPricing"],true);
+  v["usage"]["cache_read_input_tokens"]=json!(0);assert_eq!(extract("Anthropic",&v).unwrap()["specialPricing"],false);
+  v["stop_reason"]=json!("max_tokens");assert!(extract("Anthropic",&v).is_err());
+  v["stop_reason"]=json!("end_turn");v["content"][1]["text"]=json!("Not JSON");assert!(extract("Anthropic",&v).is_err());
  }
  #[test]fn extracts_and_rejects_truncation(){
   let v=json!({"choices":[{"finish_reason":"stop","message":{"content":"{\"title\":\"Ejemplo\"}"}}],"usage":{"prompt_tokens":12,"completion_tokens":9,"total_tokens":21}});
