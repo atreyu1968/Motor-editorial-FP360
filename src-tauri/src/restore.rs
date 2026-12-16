@@ -247,6 +247,41 @@ fn fork_edition(c:&mut Connection,source_id:&str,module:&serde_json::Value,copy_
 pub fn create_edition(app:tauri::AppHandle,source_id:String,module:serde_json::Value,copy_assets:bool,expected:String)->R<String>{
  fork_edition(&mut super::connect(&app)?,&source_id,&module,copy_assets,&expected)
 }
+// Explicit conflict resolution for ONE edition: replace only after a safety
+// snapshot, never merge grades from two divergent histories.
+fn replace_edition(c:&mut Connection,stage:&Stage,dir:&Path,expected:Option<&str>)->R<(String,PathBuf)>{
+ let s=source(&stage.path)?;let src=s.unchecked_transaction().map_err(err)?;
+ let preview=transfer(&src,None,true)?;
+ if preview.modules!=1||preview.orphan_assets>0||preview.payload!=stage.preview.payload||preview.assets!=stage.preview.assets||preview.asset_bytes!=stage.preview.asset_bytes{return Err("Se necesita una copia inspeccionada de una sola edición, sin originales huérfanos.".into())}
+ let incoming:serde_json::Value=serde_json::from_str(preview.payload.as_deref().ok_or("Falta biblioteca.")?).map_err(err)?;
+ let new=&incoming["modules"][0];let id=new["id"].as_str().ok_or("Identificador inválido.")?;
+ let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+ let current=super::load(&tx)?;
+ if current.as_deref()!=expected{return Err("La biblioteca activa ha cambiado.".into())}
+ let mut root:serde_json::Value=serde_json::from_str(current.as_deref().ok_or("Biblioteca vacía.")?).map_err(err)?;
+ let pos=root["modules"].as_array().and_then(|a|a.iter().position(|m|m["id"].as_str()==Some(id))).ok_or("No existe la edición que se pretende actualizar.")?;
+ let old=&root["modules"][pos];
+ if old["code"]!=new["code"]||old["cycle"]!=new["cycle"]||old["module"]!=new["module"]{return Err("La edición de destino no coincide con el módulo de origen.".into())}
+ root["modules"][pos]=new.clone();ids(&root)?;
+ root["mid"]=new["id"].clone();root["uid"]=new["units"][0]["id"].clone();
+ let payload=root.to_string();validate(&payload)?;
+ let (safety,_)=snapshot(&tx,dir,"FP360_antes_de_actualizar_edicion-",false)?;let saved=safety.keep().map_err(err)?;
+ tx.execute("DELETE FROM assets WHERE module_id=?1",[id]).map_err(err)?;
+ let mut st=src.prepare("SELECT module_id,role,slot,name,version,sha256,size,active,data,created_at FROM assets ORDER BY id").map_err(err)?;
+ let mut rows=st.query([]).map_err(err)?;
+ while let Some(r)=rows.next().map_err(err)?{
+  tx.execute("INSERT INTO assets(module_id,role,slot,name,version,sha256,size,active,data,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![r.get::<_,String>(0).map_err(err)?,r.get::<_,String>(1).map_err(err)?,r.get::<_,String>(2).map_err(err)?,r.get::<_,String>(3).map_err(err)?,r.get::<_,i64>(4).map_err(err)?,r.get::<_,String>(5).map_err(err)?,r.get::<_,i64>(6).map_err(err)?,r.get::<_,i64>(7).map_err(err)?,r.get::<_,Vec<u8>>(8).map_err(err)?,r.get::<_,String>(9).map_err(err)?]).map_err(err)?;
+ }
+ super::store(&tx,&payload)?;transfer(&tx,None,true)?;tx.commit().map_err(err)?;Ok((payload,saved))
+}
+#[tauri::command]
+pub fn apply_edition_update(app:tauri::AppHandle,state:tauri::State<'_,RestoreState>,token:String,expected:Option<String>)->R<MergeResult>{
+ let mut guard=state.0.lock().map_err(err)?;let staged=guard.take().ok_or("Inspecciona primero una copia.")?;
+ if staged.preview.token!=token{return Err("Inspección caducada.".into())}
+ let dir=app.path().app_data_dir().map_err(err)?;let mut c=super::connect(&app)?;
+ let (payload,previous)=replace_edition(&mut c,&staged,&dir.join("recovery"),expected.as_deref())?;
+ Ok(MergeResult{payload,previous:previous.to_string_lossy().into_owned()})
+}
 #[cfg(test)]
 mod tests{
  use super::*;
@@ -309,6 +344,20 @@ mod tests{
   let mut bad=new.clone();bad["id"]="m3".into();bad["units"][0]["id"]="u3".into();bad["gradeBook"]["records"]=serde_json::json!([{"id":"forbidden"}]);
   assert!(fork_edition(&mut c,"m",&bad,true,&result).is_err());
   assert_eq!(super::super::load(&c).unwrap().as_deref(),Some(result.as_str()));
+ }
+ #[test]fn update_one_edition_preserves_other_modules_and_previous_snapshot(){
+  let d=tempfile::tempdir().unwrap();let mut live=database(Path::new(":memory:")).unwrap();
+  let old=serde_json::json!({"version":1,"modules":[{"id":"m","code":"0441","cycle":"GA","module":"TEB","units":[{"id":"u"}],"gradeBook":{"records":[{"id":"old"}]}},{"id":"b","units":[{"id":"bu"}]}],"mid":"m","uid":"u"}).to_string();
+  super::super::store(&live,&old).unwrap();super::super::add_original(&mut live,"m","cover","cover.png",b"old").unwrap();super::super::add_original(&mut live,"b","cover","other.png",b"other").unwrap();
+  let p=d.path().join("incoming.sqlite3");let mut origin=database(&p).unwrap();
+  let new=serde_json::json!({"version":1,"modules":[{"id":"m","code":"0441","cycle":"GA","module":"TEB","units":[{"id":"u"}],"gradeBook":{"records":[{"id":"new"}]}}],"mid":"m","uid":"u"}).to_string();
+  super::super::store(&origin,&new).unwrap();super::super::add_original(&mut origin,"m","cover","cover.png",b"new").unwrap();drop(origin);
+  let st=stage(&p,d.path()).unwrap();assert!(replace_edition(&mut live,&st,d.path(),Some("wrong")).is_err());
+  let (result,safety)=replace_edition(&mut live,&st,d.path(),Some(&old)).unwrap();
+  let j:serde_json::Value=serde_json::from_str(&result).unwrap();
+  assert_eq!(j["modules"][0]["gradeBook"]["records"][0]["id"],"new");assert_eq!(j["modules"][1]["id"],"b");
+  assert_eq!(super::super::assets(&live,"b").unwrap().len(),1);
+  let previous=source(&safety).unwrap();assert_eq!(super::super::load(&previous).unwrap().as_deref(),Some(old.as_str()));
  }
  #[test]fn reject_corrupt_or_unexpected_schema(){
   let dir=tempfile::tempdir().unwrap();let p=dir.path().join("bad.sqlite3");
