@@ -365,7 +365,7 @@ export function planModuleProduction(m,reports,batchSize=20){
 
 
 // Local module API ledger: no keys, prompts, responses or learner data.
-const API_PROVIDERS=['OpenAI','Gemini','DeepSeek'];
+const API_PROVIDERS=['OpenAI','Gemini','DeepSeek','Anthropic'];
 const apiNumber=(v,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=max;
 const apiModel=v=>typeof v==='string'&&/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/.test(v);
 const apiTokens=v=>v==null?null:Number.isSafeInteger(v)&&v>=0?v:null;
@@ -409,7 +409,7 @@ export function settleApiEntry(raw,id,usage,rate){
   e.inputTokens=apiTokens(usage.inputTokens);e.outputTokens=apiTokens(usage.outputTokens);e.totalTokens=apiTokens(usage.totalTokens);
   // Gemini thinking/other tokens may be in total but not in candidate output.
   // Never claim a complete cost if the token categories do not reconcile.
-  if(rate&&e.inputTokens!==null&&e.outputTokens!==null&&e.totalTokens!==null&&e.totalTokens===e.inputTokens+e.outputTokens)e.cost=(e.inputTokens*rate.input+e.outputTokens*rate.output)/1000000;
+  if(rate&&!usage.specialPricing&&e.inputTokens!==null&&e.outputTokens!==null&&e.totalTokens!==null&&e.totalTokens===e.inputTokens+e.outputTokens)e.cost=(e.inputTokens*rate.input+e.outputTokens*rate.output)/1000000;
  }
  return normalizeApiLedger(l);
 }
