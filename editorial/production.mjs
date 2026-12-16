@@ -253,3 +253,50 @@ export function auditCoherence(report,m,u,rules=normalizeAuditRules(u.auditRules
  const counts={errors:findings.filter(f=>f.severity==='error').length,warnings:findings.filter(f=>f.severity==='warning').length,pending:findings.filter(f=>f.severity==='pending').length};
  return {schema:'fp360.coherence.report.v1',module:String(m.module||''),unit:String(u.unit||''),base:report.base,versions:report.tasks.map(t=>({task:t.id,version:t.record?.id??null,stamp:t.stamp||'',reviewed:t.approved})),...counts,checks,findings};
 }
+
+
+// A module package is an audience-specific collection of the existing, independently
+// checked unit packages. Preflight every unit before rendering any file.
+export async function inspectModuleProduction(m,validateEditorial){
+ if(!Array.isArray(m.units)||!m.units.length)throw Error('Módulo sin unidades.');
+ const ids=new Set(),reports=[];
+ for(const u of m.units){
+  if(!validId(u.id)||ids.has(u.id))throw Error('Identificador de unidad inválido o duplicado.');
+  ids.add(u.id);
+  const report=await inspectProduction(m,u,validateEditorial);
+  reports.push({id:u.id,unit:String(u.unit||''),report});
+ }
+ return reports;
+}
+export function moduleProductionStamp(reports){
+ return JSON.stringify(reports.map(({id,report:r})=>[id,r.base,r.complete,r.audit.errors,r.tasks.map(t=>[t.id,t.stamp,t.approved])]));
+}
+export async function buildModuleZip(reports,audience,generate){
+ if(!['alumnado','profesorado'].includes(audience))throw Error('Destinatario inválido');
+ if(!Array.isArray(reports)||!reports.length)throw Error('Módulo sin unidades.');
+ const seen=new Set(),plans=[];
+ for(const x of reports){
+  if(!validId(x.id)||seen.has(x.id))throw Error('Unidad inválida o duplicada.');
+  seen.add(x.id);
+  const tasks=packageTasks(x.report,audience);
+  plans.push({x,tasks});
+ }
+ if(!plans.some(p=>p.tasks.length))throw Error('No hay materiales para este destinatario.');
+ const zip=new JSZip(),units=[];let total=0;
+ for(const {x,tasks} of plans){
+  if(!tasks.length){units.push({id:x.id,unit:x.unit,file:null,entries:[]});continue;}
+  const pack=await buildProductionZip(x.report,audience,(t,aud)=>generate(x,t,aud));
+  total+=pack.bytes.byteLength;
+  if(total>48*1024*1024)throw Error('Módulo superior a 48 MiB. Exporta las unidades por separado.');
+  const file='unidades/'+String(units.length+1).padStart(3,'0')+'_'+x.id+'.zip';
+  const digest=await globalThis.crypto.subtle.digest('SHA-256',pack.bytes);
+  const sha256=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+  zip.file(file,pack.bytes,{compression:'STORE'});
+  units.push({id:x.id,unit:x.unit,file,bytes:pack.bytes.byteLength,sha256,entries:pack.entries});
+ }
+ zip.file('MANIFIESTO.json',JSON.stringify({schema:'fp360.production.module.v1',audience,units,visualReview:'pendiente',warning:'No distribuir sin revisión visual y didáctica de los materiales finales.'},null,2));
+ zip.file('LEEME.txt','Motor Editorial FP360 — MÓDULO COMPLETO — '+audience.toUpperCase()+'\nCada ZIP de unidades contiene sus materiales y manifiesto. Las unidades sin materiales para este destinatario figuran sin archivo. Revisión docente final obligatoria. Los exámenes individuales se generan en su taller. No incluye entregas ni calificaciones.\n');
+ const bytes=await zip.generateAsync({type:'arraybuffer',compression:'STORE'});
+ if(bytes.byteLength>48*1024*1024)throw Error('ZIP de módulo superior a 48 MiB.');
+ return {bytes,units};
+}
