@@ -51,6 +51,26 @@ fn load(c: &Connection) -> R<Option<String>> {
 fn load_library(app: tauri::AppHandle) -> R<Option<String>> { load(&connect(&app)?) }
 #[tauri::command]
 fn save_library(app: tauri::AppHandle, payload: String) -> R<()> { store(&connect(&app)?, &payload) }
+// Local catalogue preferences are independent from student/project databases.
+const MAX_CATALOGUE_BYTES:usize=16*1024*1024;
+fn catalogue_path(app:&tauri::AppHandle)->R<std::path::PathBuf>{Ok(app.path().app_data_dir().map_err(err)?.join("curriculum-library.json"))}
+#[tauri::command]
+fn load_curriculum_library(app:tauri::AppHandle)->R<Option<String>>{
+ let path=catalogue_path(&app)?;
+ let mut file=match std::fs::File::open(path){Ok(f)=>f,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(e)=>return Err(err(e))};
+ let mut raw=String::new();file.by_ref().take((MAX_CATALOGUE_BYTES+1) as u64).read_to_string(&mut raw).map_err(err)?;
+ if raw.len()>MAX_CATALOGUE_BYTES{return Err("Biblioteca curricular demasiado grande.".into())}Ok(Some(raw))
+}
+fn write_curriculum_library(path:&Path,payload:&str)->R<()>{
+ if payload.len()>MAX_CATALOGUE_BYTES{return Err("Biblioteca curricular demasiado grande.".into())}
+ let v:serde_json::Value=serde_json::from_str(payload).map_err(err)?;
+ if v["schema"]!="fp360.curriculum.library.v1"||!v["defaultId"].is_string()||!v["catalogues"].as_array().is_some_and(|a|a.len()<=40&&a.iter().all(|c|c["schema"]=="fp360.curriculum.family.v1")){return Err("Formato de biblioteca curricular no válido.".into())}
+ let dir=path.parent().ok_or("Carpeta no válida.")?;std::fs::create_dir_all(dir).map_err(err)?;
+ let mut tmp=tempfile::NamedTempFile::new_in(dir).map_err(err)?;
+ std::io::Write::write_all(&mut tmp,payload.as_bytes()).map_err(err)?;tmp.as_file().sync_all().map_err(err)?;tmp.persist(path).map_err(err)?;Ok(())
+}
+#[tauri::command]
+fn save_curriculum_library(app:tauri::AppHandle,payload:String)->R<()>{write_curriculum_library(&catalogue_path(&app)?,&payload)}
 #[tauri::command]
 fn copy_text(text: String) -> R<()> {
     if text.len() > MAX_BYTES { return Err("Texto demasiado grande.".into()); }
@@ -69,7 +89,7 @@ fn open_provider(provider: String) -> R<()> { open::that(provider_url(&provider)
 #[tauri::command]
 async fn export_text(name: String, content: String) -> R<bool> {
     if content.len() > MAX_BYTES { return Err("Archivo demasiado grande.".into()); }
-    if !matches!(name.as_str(), "FP360_biblioteca_proyectos.json" | "FP360_prompts.txt" | "FP360_correccion_editorial.txt" | "FP360_documento_editorial.json" | "FP360_auditoria_coherencia_RESERVADO.json" | "FP360-control-modulo-RESERVADO.json" | "FP360_plan_produccion_RESERVADO.json" | "FP360_consumo_API_RESERVADO.json") {
+    if !matches!(name.as_str(), "FP360_biblioteca_proyectos.json" | "FP360_prompts.txt" | "FP360_correccion_editorial.txt" | "FP360_documento_editorial.json" | "FP360_auditoria_coherencia_RESERVADO.json" | "FP360-control-modulo-RESERVADO.json" | "FP360_plan_produccion_RESERVADO.json" | "FP360_consumo_API_RESERVADO.json" | "FP360_catalogos_curriculares.json" | "FP360_plantilla_curriculo.json" | "FP360_curriculo_importacion_prompt.txt") {
         return Err("Nombre no permitido.".into());
     }
     let path = rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await;
@@ -369,13 +389,21 @@ fn main() {
             fs2::FileExt::try_lock_exclusive(&lock).map_err(|_|std::io::Error::new(std::io::ErrorKind::AlreadyExists,"Motor Editorial FP360 ya está abierto. Cierra la otra instancia."))?;
             app.manage(lock);Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_library,save_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook,export_production,api::api_generate,credentials::credential_status,credentials::credential_save,credentials::credential_delete,restore::inspect_restore,restore::apply_restore,restore::cancel_restore,restore::export_module,restore::apply_merge,restore::create_edition,restore::apply_edition_update,backup::auto_backup_status,backup::auto_backup_settings,backup::auto_backup_tick,encrypted::export_encrypted,native_smoke_enabled,native_smoke_finish])
+        .invoke_handler(tauri::generate_handler![load_library,save_library,load_curriculum_library,save_curriculum_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook,export_production,api::api_generate,credentials::credential_status,credentials::credential_save,credentials::credential_delete,restore::inspect_restore,restore::apply_restore,restore::cancel_restore,restore::export_module,restore::apply_merge,restore::create_edition,restore::apply_edition_update,backup::auto_backup_status,backup::auto_backup_settings,backup::auto_backup_tick,encrypted::export_encrypted,native_smoke_enabled,native_smoke_finish])
         .run(tauri::generate_context!())
         .expect("Error al iniciar Motor Editorial FP360");
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn curriculum_library_atomic_storage(){
+        let d=tempfile::tempdir().unwrap();let p=d.path().join("curriculum-library.json");
+        let raw=r#"{"schema":"fp360.curriculum.library.v1","defaultId":"adg","catalogues":[]}"#;
+        write_curriculum_library(&p,raw).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(),raw);
+        assert!(write_curriculum_library(&p,"{}").is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(),raw);
+    }
     #[test] fn sqlite_roundtrip_and_reject_invalid() {
         let c=database(Path::new(":memory:")).unwrap();
         assert_eq!(load(&c).unwrap(),None);
