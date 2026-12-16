@@ -541,7 +541,7 @@ const gb=()=>{if(!window.FP360GRADE)throw Error('Motor de evaluación no instala
 const gbBook=()=>M().gradeBook;
 const gbDirty=()=>gbDrafts.has(M().id);
 function gbStatus(s,bad=false){$('gbStatus').textContent=s;$('gbStatus').classList.toggle('warn',bad)}
-function gbRefresh(){const e=$('gbStudent'),old=e.value;e.replaceChildren();opt(e,'','Selecciona un alumno');for(const s of gbBook().plan?.students||[])opt(e,s.code,s.group+' · '+s.code);if((gbBook().plan?.students||[]).some(s=>s.code===old))e.value=old;$('gbResult').textContent='';$('gbLog').textContent=gbBook().records.length+' informes registrados.'}
+function gbRefresh(){const e=$('gbStudent'),old=e.value;e.replaceChildren();opt(e,'','Selecciona un alumno');for(const s of gbBook().plan?.students||[])opt(e,s.code,s.group+' · '+s.code+(s.name?' · '+s.name:''));if((gbBook().plan?.students||[]).some(s=>s.code===old))e.value=old;$('gbResult').textContent='';$('gbLog').textContent=gbBook().records.length+' informes registrados.';renderRoster()}
 function fillGradebook(){$('gbPlan').value=gbDrafts.get(M().id)??(gbBook().plan?JSON.stringify(gbBook().plan,null,2):'');$('gbFiles').value='';$('gbDeliveries').value='';$('gbRequireEvidence').checked=true;gbRefresh();gbStatus(gbDirty()?'Borrador no confirmado.':'Configuración del módulo activo.')}
 function gbExample(){const m=M(),u=U();if(!String(m.module).trim()||!String(u.unit).trim())throw Error('Identifica módulo y unidad');
  return {schema:'fp360.grade.plan.v1',module:String(m.module).trim(),students:[{code:'A01',group:'Grupo ejemplo'}],rules:{moduleMin:50,raMin:50,ceMin:50,requiredCEPercent:80,requireAllRA:true,recovery:'best'},outcomes:[{id:'RA1',text:'SUSTITUIR por texto oficial RA',weight:100,criteria:[{id:'RA1.a',text:'SUSTITUIR por texto oficial CE',weight:100,slots:[{unit:String(u.unit).trim(),kind:'portfolio',weight:60},{unit:String(u.unit).trim(),kind:'exam',weight:40}]}]}]};
@@ -1161,6 +1161,7 @@ function showWorkspace(key,scroll=true){
  if(key==='home')updateWorkspaceSummary();
  if(key==='unit')refreshADGUnit();
  if(key==='module')renderADGCoverage();
+ if(key==='grade')renderRoster();
  if(key==='library')updateProjectResults();
  if(key==='production'){refreshProduction();refreshModuleControl();}if(key==='api'){genRefresh();batchRefresh();renderApiLedger();}
  if(scroll)window.scrollTo({top:0,behavior:'instant'});
@@ -1196,7 +1197,7 @@ function updateProjectResults(){
 // Module-wide overview is a read-only projection of the authoritative production reports.
 let moduleControlSeq=0,moduleControlTimer=null;
 function refreshModuleControl(){
- if(!workspaceMounted||activeWorkspace!=='production')return;
+ if(!workspaceMounted||activeWorkspace!=='production'||automaticBusy)return;
  const seq=++moduleControlSeq;
  clearTimeout(moduleControlTimer);
  $('moduleControlStatus').textContent='Actualizando el estado del módulo…';
@@ -1351,17 +1352,18 @@ async function exportWholeModule(audience){
  }catch(e){tell(String(e),true)}
  finally{prodBusy=false;refreshProduction();refreshModuleControl();}
 }
-async function trackedApiGenerate(args,source){
- const m=M(),unitId=U().id,original=JSON.stringify(m.apiLedger);
+async function trackedApiGenerate(args,source,options={}){
+ const m=M(),unitId=options.unitId||U().id,original=JSON.stringify(m.apiLedger);
+ const current=()=>M()===m&&m.units.some(u=>u.id===unitId)&&(options.automatic||U().id===unitId);
  const p=await prod().prepareApiEntry(m.apiLedger,{id:uid(),unitId,provider:args.provider,model:args.model,source,prompt:args.prompt,maxTokens:args.maxTokens,date:new Date().toISOString()});
- if(M()!==m||U().id!==unitId||JSON.stringify(m.apiLedger)!==original)throw Error('El registro de consumo cambió. Prepara otra vez la petición.');
- if(p.duplicate&&!confirm('Ya consta una petición idéntica (incluidas las fallidas). Repetirla puede generar nuevos cargos. ¿Autorizar repetición?'))throw Error('Repetición cancelada.');
- if(p.budget&&(!p.rate||p.unknown)&&!confirm('Hay tarifas o consumos sin conocer. El umbral monetario no puede garantizarse. Consulta la cuenta del proveedor. ¿Continuar?'))throw Error('Envío cancelado.');
+ if(!current()||JSON.stringify(m.apiLedger)!==original)throw Error('El registro de consumo cambió. Prepara otra vez la petición.');
+ if(p.duplicate&&(options.automatic||!confirm('Ya consta una petición idéntica (incluidas las fallidas). Repetirla puede generar nuevos cargos. ¿Autorizar repetición?')))throw Error('Petición duplicada: revisa el consumo y autoriza una repetición manual si procede.');
+ if(p.budget&&(!p.rate||p.unknown)&&(options.automatic||!confirm('Hay tarifas o consumos sin conocer. El umbral monetario no puede garantizarse. Consulta la cuenta del proveedor. ¿Continuar?')))throw Error('Envío cancelado.');
  const previous=m.apiLedger;
  m.apiLedger=p.next;
  if(edBytes(JSON.stringify(state))>28*1024*1024){m.apiLedger=previous;throw Error('Biblioteca superior a 28 MiB: no se enviará la petición.');}
  save();await writeQueue;
- if(saveFailed||!nativeReady||M()!==m||U().id!==unitId)throw Error('No se pudo confirmar el registro previo. No se ha enviado la petición.');
+ if(saveFailed||!nativeReady||!current())throw Error('No se pudo confirmar el registro previo. No se ha enviado la petición.');
  let r;
  try{r=await native('api_generate',args);}
  catch(e){m.apiLedger=prod().settleApiEntry(m.apiLedger,p.entry.id,null,p.rate);save();await writeQueue;if(M()===m)renderApiLedger();throw e;}
@@ -1466,6 +1468,138 @@ function mountADGCatalog(module,unit){
  const us=makeEl('p','muted');us.id='adgUnitStatus';const rows=makeEl('div');rows.id='adgUnitRows';const apply=makeEl('button','','Incorporar selección a la unidad');apply.id='adgApplyCE';apply.disabled=true;up.append(us,rows,apply);
  return {panel,up};
 }
+let automaticBusy=false,automaticStop=false;
+function renderRoster(){
+ if(!workspaceMounted||!$('rosterRows'))return;
+ const root=$('rosterRows');root.replaceChildren();const book=gbBook();
+ $('rosterStatus').textContent=book.plan?book.plan.students.length+' alumnos · '+book.records.length+' evidencias registradas.':'Crea o confirma primero el plan de evaluación.';
+ if(!book.plan)return;
+ for(const student of book.plan.students){
+  const row=makeEl('div','bar spread');
+  let score='Pendiente';try{const r=gb().evaluate(book,student.code);score=r.percent===null?'Pendiente':(r.percent/10).toFixed(2)+' / 10 · '+r.passedCE+'/'+r.totalCE+' CE';}catch{}
+  row.append(makeEl('span','',student.code+' · '+student.group+(student.name?' · '+student.name:'')),makeEl('span','muted',score));
+  const open=makeEl('button','small secondary','Ver calificación');open.onclick=()=>{$('gbStudent').value=student.code;$('gbRefresh').click();$('gbResult').scrollIntoView({block:'start'});};row.append(open);root.append(row);
+ }
+}
+function makeRosterPanel(){
+ const panel=makeEl('div','panel');panel.append(makeEl('h2','','Alumnado y calificación del módulo'),makeEl('p','muted','Configura el plan a partir de las unidades e instrumentos seleccionados. Puedes incorporar los alumnos después. Los códigos, grupos y nombres opcionales se conservan localmente y no se envían a la IA ni se incluyen en paquetes editoriales.'));
+ const controls=makeEl('details');controls.append(makeEl('summary','','Crear plan de evaluación desde las unidades'));
+ const field=(root,id,label,value,min,max,step=1)=>{const l=makeEl('label','',label);l.htmlFor=id;const e=makeEl('input');e.id=id;e.type='number';e.value=value;e.min=min;e.max=max;e.step=step;root.append(l,e);return e;};
+ field(controls,'rosterWeight','Peso portafolio cuando existen ambos instrumentos (%)',60,1,99);
+ field(controls,'rosterModuleMin','Mínimo módulo (%)',50,0,100);
+ field(controls,'rosterRaMin','Mínimo RA (%)',50,0,100);
+ field(controls,'rosterCeMin','Mínimo CE (%)',50,0,100);
+ field(controls,'rosterRequired','Porcentaje de CE superados exigido (%)',0,0,100);
+ const allLabel=makeEl('label'),all=makeEl('input');all.type='checkbox';all.id='rosterAll';all.checked=true;allLabel.append(all,document.createTextNode(' Exigir todos los RA superados'));controls.append(allLabel);
+ const recovery=makeEl('select');recovery.id='rosterRecovery';opt(recovery,'best','Mejor resultado por instrumento y CE');opt(recovery,'latest','Último registrado');const rl=makeEl('label','','Recuperación');rl.htmlFor=recovery.id;controls.append(rl,recovery);
+ const generate=makeEl('button','','Preparar plan de evaluación');generate.id='rosterPlan';generate.onclick=()=>{try{
+  if(gbBusy||aiBusy||prodBusy||rvBusy||restoreBusy)return;
+  const m=M(),old=gbBook(),rules={moduleMin:Number($('rosterModuleMin').value),raMin:Number($('rosterRaMin').value),ceMin:Number($('rosterCeMin').value),requiredCEPercent:Number($('rosterRequired').value),requireAllRA:all.checked,recovery:recovery.value};
+  for(const id of ['rosterWeight','rosterModuleMin','rosterRaMin','rosterCeMin','rosterRequired'])if(!$(id).value.trim())throw Error('Completa las ponderaciones y umbrales.');
+  const record=adgRecord(m);if(record&&!record.raHours&&prod().catalogueCoverage(m,record).unassigned)throw Error('Hay CE del catálogo sin asignar a unidades. Completa la distribución curricular.');
+  const plan=prod().planFromSelectedCurricula(m,old.plan?.students||[],rules,Number($('rosterWeight').value));
+  if(gbDirty()&&!confirm('¿Sustituir el borrador de plan no confirmado?'))return;
+  $('gbPlan').value=JSON.stringify(plan,null,2);gbDrafts.set(m.id,$('gbPlan').value);gbStatus('Propuesta de plan local. Revisa las ponderaciones y pulsa Confirmar plan en el taller de calificaciones.');$('gbPlan').scrollIntoView({block:'start'});
+ }catch(e){gbStatus(String(e),true);notice(String(e),true);}};controls.append(generate);panel.append(controls);
+ const lab=makeEl('label','','Listado de alumnos: código;grupo;nombre (opcional), uno por línea');lab.htmlFor='rosterInput';
+ const input=makeEl('textarea');input.id='rosterInput';input.rows=4;input.placeholder='A01;1.º GA;Nombre opcional';
+ const file=makeEl('input');file.id='rosterFile';file.type='file';file.accept='.csv,.txt';file.onchange=async()=>{try{const f=file.files[0];if(!f)return;if(f.size>250000)throw Error('Listado demasiado grande');const txt=await f.text();gb().parseRoster(txt);input.value=txt;}catch(e){notice(String(e),true)}finally{file.value='';}};
+ const add=makeEl('button','','Incorporar / actualizar alumnos');add.id='rosterAdd';add.onclick=()=>{try{
+  if(gbBusy||aiBusy||prodBusy||rvBusy||restoreBusy)return;if(gbDirty())throw Error('Confirma o descarta primero el borrador del plan.');
+  const m=M(),old=gbBook(),students=gb().parseRoster(input.value),candidate=gb().mergeRoster(old,students);
+  if(!confirm('Incorporar o actualizar '+students.length+' alumnos por código. No elimina alumnos ni calificaciones anteriores. ¿Continuar?'))return;
+  m.gradeBook=candidate;if(edBytes(JSON.stringify(state))>28*1024*1024){m.gradeBook=old;throw Error('Biblioteca superior a 28 MiB');}
+  save();input.value='';$('gbPlan').value=JSON.stringify(candidate.plan,null,2);gbRefresh();gbStatus('Listado incorporado. Los informes y las notas previas se conservan.');
+ }catch(e){notice(String(e),true);gbStatus(String(e),true);}};
+ const status=makeEl('p','muted');status.id='rosterStatus';const rows=makeEl('div');rows.id='rosterRows';panel.append(lab,input,file,add,status,rows);return panel;
+}
+async function automaticImages(m,items){
+ if(!items.some(x=>x.active&&x.role==='guide'))throw Error('Falta la guía de identidad activa.');
+ const images={roles:{},byName:Object.create(null)},candidates=items.filter(a=>a.active&&/\.(png|jpe?g|webp)$/i.test(a.name));
+ if(candidates.reduce((n,a)=>n+a.size,0)>80*1024*1024)throw Error('Originales gráficos superiores a 80 MiB.');
+ for(const a of candidates){
+  if(Object.hasOwn(images.byName,a.name))throw Error('Nombre de original activo ambiguo: '+a.name);
+  const raw=await native('read_graphic',{moduleId:m.id,assetId:a.id}),img=await decodeEditorialImage(raw,a.name.split('.').pop(),'asset_'+a.id);
+  if(['cover','header','footer','teacher','wide'].includes(a.role))images.roles[a.role]=img;
+  images.byName[a.name]=img;
+ }
+ if(!images.roles.header||!images.roles.footer)throw Error('Faltan cabecera y pie originales.');
+ return images;
+}
+function makeAutomaticPanel(){
+ const panel=makeEl('div','note');panel.append(makeEl('h3','','Producción automática del módulo'),makeEl('p','muted','Una autorización para toda la sesión. Genera los maestros pendientes, recupera los lotes y compone un ZIP conjunto privado con alumnado y profesorado separados. Los materiales quedan en borrador hasta su revisión.'));
+ const open=makeEl('button','','Generar módulo completo con IA');open.id='autoOpen';open.disabled=!native;
+ const info=makeEl('p','muted');info.id='autoInfo';info.textContent=native?'Requiere API configurada, contexto y originales aprobados.':'Disponible en la aplicación Windows.';
+ panel.append(open,info);
+ const d=makeEl('dialog');d.id='autoDialog';d.style.cssText='max-width:min(720px,92vw);max-height:90vh;overflow:auto;border:1px solid #999;border-radius:12px;padding:20px;background:var(--panel,#fff);color:var(--ink,#1c2833)';
+ d.append(makeEl('h2','','Producción automática · sesión autorizada'),makeEl('p','muted','La clave se mantiene solo en memoria durante esta sesión. El lote se detiene ante un error, petición duplicada, presupuesto desconocido con umbral activo o límite alcanzado. El ZIP es de revisión, no de distribución.'));
+ const fields=makeEl('div','cols'),field=(id,label,type,value,min,max,step)=>{const box=makeEl('div'),lab=makeEl('label','',label),e=makeEl('input');lab.htmlFor=id;e.id=id;e.type=type;e.value=value;if(min!==undefined)e.min=min;if(max!==undefined)e.max=max;if(step!==undefined)e.step=step;box.append(lab,e);fields.append(box);return e;};
+ const pb=makeEl('div'),pl=makeEl('label','','Proveedor API'),provider=makeEl('select');pl.htmlFor='autoProvider';provider.id='autoProvider';for(const p of ['OpenAI','Gemini','DeepSeek'])opt(provider,p,p);pb.append(pl,provider);fields.append(pb);
+ const model=field('autoModel','Modelo exacto','text',''),key=field('autoKey','Clave API (solo esta sesión)','password','');key.autocomplete='off';
+ const max=field('autoMaxTokens','Máximo tokens por petición','number',8192,256,32768,1),cap=field('autoMaxRequests','Máximo peticiones de esta sesión','number',200,1,500,1);
+ const size=field('autoBatchSize','Elementos por lote','number',20,1,30,1),minimum=field('autoMinimum','Actividades mínimas por CE','number',1,1,20,1);
+ const quota=field('autoQuota','Preguntas por CE e intento','number',1,1,100,1),attempts=field('autoAttempts','Intentos permitidos','number',3,1,10,1),minutes=field('autoMinutes','Minutos de examen','number',30,1,480,1),penalty=field('autoPenalty','Penalización por error','number',0,0,1,.01),pass=field('autoPass','Umbral de examen (%)','number',50,0,100,1);
+ d.append(fields);
+ const repeatLabel=makeEl('label'),repeat=makeEl('input');repeat.type='checkbox';repeat.id='autoNoRepeat';repeat.checked=true;repeatLabel.append(repeat,document.createTextNode(' No repetir preguntas entre intentos'));d.append(repeatLabel);
+ const consentLabel=makeEl('label'),consent=makeEl('input');consent.type='checkbox';consent.id='autoConsent';consentLabel.append(consent,document.createTextNode(' He contrastado las unidades, la política de examen, la identidad y los datos de contexto. Autorizo las peticiones de esta sesión y sus posibles cargos. No incluir datos personales.'));d.append(consentLabel);
+ const status=makeEl('p','note');status.id='autoStatus';status.setAttribute('aria-live','polite');d.append(status);
+ const bar=makeEl('div','bar'),start=makeEl('button','','Iniciar producción'),stop=makeEl('button','secondary','Detener tras el paso actual'),close=makeEl('button','secondary','Cerrar');start.id='autoStart';stop.id='autoStop';close.id='autoClose';stop.disabled=true;bar.append(start,stop,close);d.append(bar);document.body.append(d);
+ const controls=[provider,model,key,max,cap,size,minimum,quota,attempts,minutes,penalty,pass,repeat,consent];
+ const tell=(text,bad=false)=>{status.textContent=text;status.classList.toggle('warn',bad);info.textContent=text;};
+ open.onclick=()=>{if(!native||prodBusy||aiBusy||rvBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy)return;
+  provider.value=$('aiProvider').value;model.value=$('aiModel').value.trim();key.value=$('aiKey').value;consent.checked=false;status.textContent='Configura y autoriza la sesión.';d.showModal();};
+ close.onclick=()=>{if(!automaticBusy){key.value='';consent.checked=false;d.close();}};
+ d.addEventListener('cancel',e=>{if(automaticBusy)e.preventDefault();else{key.value='';consent.checked=false;}});
+ stop.onclick=()=>{automaticStop=true;stop.disabled=true;tell('Detención solicitada. Se conservará el paso actual si termina correctamente.');};
+ start.onclick=async()=>{
+  if(automaticBusy||prodBusy||aiBusy||rvBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy)return;
+  if(!consent.checked){tell('Revisa y marca la autorización.',true);return;}
+  if(curriculumDirty||coherenceDirty||editingDirty||gbDirty()||edDrafts.size||prDrafts.size||pfDrafts.size||exDrafts.size){tell('Guarda o descarta los borradores pendientes antes de iniciar.',true);return;}
+  const number=e=>{if(!e.value.trim()||!e.checkValidity())throw Error('Valor no válido: '+e.id);return Number(e.value);};
+  let settings,args,limit;
+  try{
+   settings={batchSize:number(size),minimum:number(minimum),quota:number(quota),attempts:number(attempts),minutes:number(minutes),penalty:number(penalty),passPercent:number(pass),noRepeat:repeat.checked};
+   limit=number(cap);args={provider:provider.value,model:model.value.trim(),apiKey:key.value.trim(),maxTokens:number(max)};
+   if(!args.model||!args.apiKey)throw Error('Introduce modelo y clave API.');
+   if(!nativeReady)throw Error('SQLite no disponible.');
+  }catch(e){tell(String(e),true);return;}
+  const m=M(),activeKey=edKey(),unitId=U().id;
+  automaticBusy=true;automaticStop=false;prodBusy=true;++prodSeq;++moduleControlSeq;
+  start.disabled=close.disabled=true;stop.disabled=false;for(const e of controls)e.disabled=true;key.value='';$('aiKey').value='';aiInvalidate();
+  let requests=0;
+  try{
+   tell('Verificando currículo, originales y plan de evaluación…');
+   const assets=await prodSyncAssets(m,activeKey),images=await automaticImages(m,assets);
+   const record=adgRecord(m);if(record&&!record.raHours&&prod().catalogueCoverage(m,record).unassigned)throw Error('Hay CE oficiales sin asignar. Completa la distribución del módulo.');
+   const preflight=await prod().preflightAutomatic(m,validateEditorial,settings);
+   if(m.gradeBook.plan)gb().validatePlanForModule(m.gradeBook.plan,m);
+   const plan=prod().planModuleProduction(m,preflight,settings.batchSize);
+   if(plan.totals.estimatedRequests>limit)throw Error('Previsión de '+plan.totals.estimatedRequests+' peticiones superior al máximo de esta sesión. Ajusta el límite antes de iniciar.');
+   if(!confirm('Autorizar hasta '+limit+' peticiones a '+args.provider+' / '+args.model+' para '+m.units.length+' unidades. Previsión inicial '+plan.totals.estimatedRequests+'. Se aplican límites locales del módulo. El coste real puede variar; no se distribuye automáticamente. ¿Comenzar?')){tell('Producción cancelada.');return;}
+   const context=()=>M()===m&&U().id===unitId&&edKey()===activeKey;
+   const result=await prod().runAutomaticProduction(m,validateEditorial,settings,{
+    id:uid,now:()=>new Date().toISOString(),stopped:()=>automaticStop||!context(),
+    persist:async()=>{if(!context())throw Error('Proyecto modificado.');if(edBytes(JSON.stringify(state))>28*1024*1024)throw Error('Biblioteca superior a 28 MiB. El último cambio no se ha guardado.');save();await writeQueue;if(saveFailed)throw Error('Error de guardado local.');},
+    progress:(u,t,g,r,b)=>tell(u.unit+' · '+t.title+' · '+g+' generados / '+r+' reutilizados · '+requests+' peticiones'+(b?' · '+b.accepted+'/'+b.target+' elementos':'')),
+    request:async(u,t,prompt)=>{if(automaticStop||!context())throw Error('Producción detenida.');if(requests>=limit)throw Error('Límite de peticiones de la sesión alcanzado.');requests++;const r=await trackedApiGenerate({...args,prompt},'generation',{automatic:true,unitId:u.id});return r.text;}
+   });
+   if(automaticStop)throw Error('Producción detenida. Los maestros se han conservado.');
+   tell('Componiendo ZIP reservado del módulo…');
+   const snapshot=structuredClone(m),reports=await prod().draftModuleReports(snapshot,validateEditorial),stamp=prod().moduleProductionStamp(reports);
+   const pack=await prod().buildAutomaticDraftZip(snapshot,validateEditorial,async(x,t,aud)=>{
+    if(automaticStop||!context())throw Error('Composición detenida.');tell('Componiendo '+x.unit+' · '+t.title+' · '+aud);
+    if(t.source==='editorial'&&t.record.doc.sections.flatMap(s=>s.blocks).some(b=>b.kind==='image'&&!Object.hasOwn(images.byName,b.asset)))throw Error('Original gráfico no localizado: '+t.title);
+    return prod().renderProductionTask(t,aud,snapshot,images,window,{draft:true});
+   });
+   await prodSyncAssets(m,activeKey);const current=await prod().draftModuleReports(m,validateEditorial);
+   if(automaticStop||!context()||stamp!==prod().moduleProductionStamp(current))throw Error('Proyecto o originales modificados; ZIP descartado.');
+   const ok=await native('export_production',{payload:bytesBase64(pack.bytes),audience:'modulo-borrador'});
+   tell((ok?'ZIP completo reservado guardado. ':'Guardado cancelado; maestros conservados. ')+result.generated+' maestros generados, '+result.reused+' tareas reutilizadas, '+requests+' peticiones. Revisión docente pendiente.');
+  }catch(e){tell(String(e),true);}
+  finally{args.apiKey='';automaticBusy=false;prodBusy=false;automaticStop=false;for(const e of controls)e.disabled=false;consent.checked=false;start.disabled=close.disabled=false;stop.disabled=true;fill();renderRoster();refreshModuleControl();}
+ };
+ return panel;
+}
 function mountWorkspace(){
  const main=document.querySelector('main'),settings=$('settings'),right=main.querySelector('section:not(#settings)');
  const lib=settings.children[0],module=settings.children[1],unit=settings.children[2],materials=settings.children[3];
@@ -1529,7 +1663,8 @@ function mountWorkspace(){
  ledgerExport.onclick=()=>{const l=prod().normalizeApiLedger(M().apiLedger);download('FP360_consumo_API_RESERVADO.json',JSON.stringify({schema:'fp360.api.ledger.v1',module:M().module,...l,summary:prod().apiLedgerSummary(l)},null,2),'application/json');};
  const ledgerBar=makeEl('div','bar');ledgerBar.append(saveLimits,saveRate,ledgerExport);const ledgerRows=makeEl('div');ledgerRows.id='apiLedgerRows';ledgerPanel.append(ledgerBar,ledgerRows);
  const adg=mountADGCatalog(module,unit);
- const groups={home:[home],library:[searchPanel,lib],module:[adg.panel,module],unit:[unit,adg.up],identity:[identity],materials:[materials],prompts:[$('timerPanel'),findPanel('steps'),$('currentPanel')],editorial:[$('editorialPanel')],practice:[findPanel('prInput')],production:[control,findPanel('prodRows')],portfolio:[findPanel('pfInput')],exam:[findPanel('exInput')],grade:[findPanel('gbPlan')],review:[findPanel('rvSelect')],api:[ledgerPanel,findPanel('aiPrompt')],security:[safety],help:[$('about'),right.lastElementChild]};
+ const autoPanel=makeAutomaticPanel(),rosterPanel=makeRosterPanel();
+ const groups={home:[home],library:[searchPanel,lib],module:[adg.panel,module],unit:[unit,adg.up],identity:[identity],materials:[materials],prompts:[$('timerPanel'),findPanel('steps'),$('currentPanel')],editorial:[$('editorialPanel')],practice:[findPanel('prInput')],production:[autoPanel,control,findPanel('prodRows')],portfolio:[findPanel('pfInput')],exam:[findPanel('exInput')],grade:[rosterPanel,findPanel('gbPlan')],review:[findPanel('rvSelect')],api:[ledgerPanel,findPanel('aiPrompt')],security:[safety],help:[$('about'),right.lastElementChild]};
  const nav=makeEl('nav');nav.id='workspaceNav';nav.setAttribute('aria-label','Áreas de trabajo');
  const ns=makeEl('input');ns.type='search';ns.id='navSearch';ns.placeholder='Buscar herramienta…';ns.setAttribute('aria-label','Buscar herramienta');nav.append(ns);
  const content=makeEl('section');content.id='workspaceContent';content.append(strip);
