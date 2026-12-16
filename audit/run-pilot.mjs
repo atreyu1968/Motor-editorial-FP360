@@ -68,6 +68,9 @@ try{
   }
   await catPage.locator('#workspaceNav button[data-view="module"]').click();
   await catPage.locator('#adgCycle').selectOption('gm');
+  await catPage.locator('#adgYear').selectOption('2.º');
+  assert.equal(await catPage.locator('#adgModule option[value="0441"]').count(),0);
+  await catPage.locator('#adgYear').selectOption('1.º');
   await catPage.locator('#adgModule').selectOption('0441');
   assert.match(await catPage.locator('#adgCatalogStatus').innerText(),/5 RA · 41 CE/);
   const accept=d=>d.accept();catPage.on('dialog',accept);
@@ -82,9 +85,16 @@ try{
   assert.equal(await catPage.evaluate(()=>U().production.contextReview),'');
   await catPage.reload();
   await catPage.waitForFunction(()=>U().curriculum?.outcomes[0].criteria.length===2);
+  await catPage.locator('#workspaceNav button[data-view="module"]').click();
+  await catPage.getByText('Cobertura curricular del módulo activo',{exact:true}).click();
+  assert.match(await catPage.locator('#adgCoverageSummary').innerText(),/2\/41 CE del catálogo asignados · 39 sin asignar/);
+  await catPage.locator('#workspaceNav button[data-view="unit"]').click();
+  await catPage.getByRole('button',{name:'Marcar CE sin asignar a ninguna unidad',exact:true}).click();
+  assert.equal(await catPage.locator('#adgUnitRows input[data-ce]:checked').count(),41);
+  assert.equal(await catPage.evaluate(()=>U().curriculum.outcomes[0].criteria.length),2,'Marcar no equivale a guardar');
   catPage.off('dialog',accept);
   await catPage.screenshot({path:path.join(out,'catalogo-adg.png'),fullPage:true});
-  checks.push('Catálogo ADG: cuatro ciclos, 68 entradas, selección literal 0441 y persistencia sin aprobación');
+  checks.push('Catálogo ADG: cuatro ciclos, 68 entradas, selección literal 0441, filtro de curso, cobertura y persistencia sin aprobación');
  }finally{await catPage.close();}
  const sample=pilot();
  await open('portfolio');
