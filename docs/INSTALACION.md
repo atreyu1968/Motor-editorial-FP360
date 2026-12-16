@@ -19,3 +19,14 @@ La aplicación guarda fp360.sqlite3 en el directorio de datos de la aplicación 
 
 ## 5. Alcance de las pruebas
 La candidata solo se ensambla si pasan las pruebas JavaScript, Chromium, Rust, auditoría editorial y comprobaciones de instaladores. La prueba Windows instala silenciosamente la versión previa 0.25.0 y actualiza a la nueva con una base sintética, compara la huella del ejecutable instalado con la esperada para NSIS y la de la base; extrae administrativamente el MSI y contrasta su huella propia. Tauri cambia únicamente un marcador interno del tipo de paquete durante el empaquetado y restaura el binario original; se calculan las huellas exactas esperadas para cada formato y no se ignoran diferencias arbitrarias. Abre además el ejecutable instalado en WebView2, navega por cuatro áreas y verifica carga de motores, comunicación IPC, guardado de un cambio sintético y recuperación del original. No prueba todos los entornos Windows ni sustituye una actualización piloto real. La auditoría editorial utiliza LibreOffice y PyMuPDF, no Microsoft Office. No hay prueba real de Moodle ni API. 
+
+
+## Configurar una API una sola vez (Windows)
+
+Abre Inteligencia artificial → Perfiles API protegidos. Elige proveedor, modelo y clave, y guarda el perfil. En las siguientes sesiones deja vacía la clave temporal; el motor nativo utiliza el perfil cifrado del usuario actual. Puedes sustituirlo o eliminarlo. El perfil no se traslada con los proyectos. En un equipo nuevo configura tu propia clave. No se guardan las claves en la biblioteca ni en los ZIP.
+
+## Trasladar datos a otro equipo
+
+En Copias y recuperación utiliza Exportar módulo activo. Marca la opción de incluir alumnado y calificaciones únicamente si necesitas transferir los registros reservados. En la otra instalación utiliza Incorporar módulos de otra instalación y selecciona el archivo SQLite. No se sobrescriben módulos que ya existan. Para migrar toda la biblioteca, exporta la copia completa y restaúrala en el nuevo equipo; la restauración completa sustituye los proyectos existentes y guarda una copia de seguridad previa.
+
+Los archivos SQLite contienen datos legibles para una persona con acceso al archivo: no tienen cifrado propio. Conserva las copias con información de alumnado en almacenamiento cifrado y autorizado; no compartas los paquetes reservados con el alumnado. Las entregas externas y los ZIP finales ya exportados se copian aparte. 
