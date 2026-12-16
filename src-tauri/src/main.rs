@@ -89,7 +89,7 @@ fn open_provider(provider: String) -> R<()> { open::that(provider_url(&provider)
 #[tauri::command]
 async fn export_text(name: String, content: String) -> R<bool> {
     if content.len() > MAX_BYTES { return Err("Archivo demasiado grande.".into()); }
-    if !matches!(name.as_str(), "FP360_biblioteca_proyectos.json" | "FP360_prompts.txt" | "FP360_correccion_editorial.txt" | "FP360_documento_editorial.json" | "FP360_auditoria_coherencia_RESERVADO.json" | "FP360-control-modulo-RESERVADO.json" | "FP360_plan_produccion_RESERVADO.json" | "FP360_consumo_API_RESERVADO.json" | "FP360_catalogos_curriculares.json" | "FP360_plantilla_curriculo.json" | "FP360_curriculo_importacion_prompt.txt") {
+    if !matches!(name.as_str(), "FP360_biblioteca_proyectos.json" | "FP360_prompts.txt" | "FP360_correccion_editorial.txt" | "FP360_documento_editorial.json" | "FP360_auditoria_coherencia_RESERVADO.json" | "FP360-control-modulo-RESERVADO.json" | "FP360_plan_produccion_RESERVADO.json" | "FP360_consumo_API_RESERVADO.json" | "FP360_catalogos_curriculares.json" | "FP360_plantilla_curriculo.json" | "FP360_curriculo_importacion_prompt.txt" | "FP360_programacion_BORRADOR.html" | "FP360_programacion_REVISADA.html" | "FP360_auditoria_programacion_RESERVADO.json") {
         return Err("Nombre no permitido.".into());
     }
     let path = rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await;
@@ -377,6 +377,7 @@ mod api;
 mod credentials;
 mod backup;
 mod encrypted;
+mod legal;
 mod restore;
 fn main() {
     tauri::Builder::default()
@@ -389,7 +390,7 @@ fn main() {
             fs2::FileExt::try_lock_exclusive(&lock).map_err(|_|std::io::Error::new(std::io::ErrorKind::AlreadyExists,"Motor Editorial FP360 ya está abierto. Cierra la otra instancia."))?;
             app.manage(lock);Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_library,save_library,load_curriculum_library,save_curriculum_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook,export_production,api::api_generate,credentials::credential_status,credentials::credential_save,credentials::credential_delete,restore::inspect_restore,restore::apply_restore,restore::cancel_restore,restore::export_module,restore::apply_merge,restore::create_edition,restore::apply_edition_update,backup::auto_backup_status,backup::auto_backup_settings,backup::auto_backup_tick,encrypted::export_encrypted,native_smoke_enabled,native_smoke_finish])
+        .invoke_handler(tauri::generate_handler![load_library,save_library,load_curriculum_library,save_curriculum_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook,export_production,api::api_generate,credentials::credential_status,credentials::credential_save,credentials::credential_delete,restore::inspect_restore,restore::apply_restore,restore::cancel_restore,restore::export_module,restore::apply_merge,restore::create_edition,restore::apply_edition_update,backup::auto_backup_status,backup::auto_backup_settings,backup::auto_backup_tick,encrypted::export_encrypted,legal::fetch_legal_source,native_smoke_enabled,native_smoke_finish])
         .run(tauri::generate_context!())
         .expect("Error al iniciar Motor Editorial FP360");
 }
