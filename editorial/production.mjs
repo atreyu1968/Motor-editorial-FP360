@@ -3,7 +3,7 @@ import {validatePractice} from './practice.mjs';
 import {validatePortfolio,coverage} from './portfolio.mjs';
 import {validateBank,bankCoverage} from './exam.mjs';
 import {validatePlanForModule} from './gradebook.mjs';
-import {confirmedCurriculum} from './visual.mjs';
+import {confirmedCurriculum,generationContext,batchProgress} from './visual.mjs';
 const definitions=[
  ['unit_plan','plan','Ficha curricular','editorial','profesorado',[]],
  ['manual','manual','Manual del alumnado','editorial','alumnado',['unit_plan']],
@@ -299,4 +299,26 @@ export async function buildModuleZip(reports,audience,generate){
  const bytes=await zip.generateAsync({type:'arraybuffer',compression:'STORE'});
  if(bytes.byteLength>48*1024*1024)throw Error('ZIP de módulo superior a 48 MiB.');
  return {bytes,units};
+}
+
+
+// Derive the module itinerary from current approvals, not a second persisted cursor.
+// A saved compatible batch is resumed before creating another draft.
+export function nextModuleAction(m,reports){
+ if(!Array.isArray(m.units)||!m.units.length)throw Error('Módulo sin unidades.');
+ if(!Array.isArray(reports)||reports.length!==m.units.length||reports.some((x,i)=>x.id!==m.units[i].id))throw Error('Informe de módulo desactualizado.');
+ const total=reports.length,done=reports.filter(x=>x.report.complete&&!x.report.audit.errors).length;
+ for(const {id,unit,report} of reports){
+  const step=nextProductionAction(report);
+  if(step.kind==='complete')continue;
+  const u=m.units.find(v=>v.id===id);
+  if(step.kind==='generate'&&['portfolio','exam'].includes(step.task)&&u.batch?.kind===step.task){
+   try{
+    const p=batchProgress(u.batch),valid=u.batch.context===generationContext(m,u);
+    return {...step,kind:valid?'resume-batch':'stale-batch',label:valid?(p.complete?'Finaliza el maestro de los lotes guardados.':'Retoma los lotes guardados: '+p.accepted+'/'+p.target+'.'):'La sesión de lotes tiene un contexto modificado. Revísala antes de generar.',unitId:id,unit,done,total,batch:{accepted:p.accepted,target:p.target}};
+   }catch{return {...step,kind:'blocked',label:'Sesión de lotes no válida: revisa la unidad.',unitId:id,unit,done,total};}
+  }
+  return {...step,unitId:id,unit,done,total};
+ }
+ return {kind:'complete',label:'Todas las unidades están revisadas. Prepara los paquetes del módulo.',task:null,unitId:null,unit:null,done,total};
 }
