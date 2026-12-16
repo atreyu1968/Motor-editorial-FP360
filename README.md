@@ -2,10 +2,16 @@
 
 Compositor de prompts para Formación Profesional, cualquier familia, módulo y unidad. Parte del HTML universal desarrollado para el curso de IA docente.
 
+## Catálogo curricular ADG (en validación)
+
+La interfaz permite elegir ciclo y módulo y trasladar RA/CE literales a cada unidad, sin sustituir la programación existente. Se han configurado 68 entradas para los cuatro ciclos: 54 módulos profesionales/comunes de base, prevención y salud laboral de GB y 13 entradas optativas (algunas compartidas entre ciclos). La distribución horaria de referencia de los módulos ordinarios corresponde a la Resolución de 30/10/2024 (BOC 13/11/2024), pendiente de contraste con sus actualizaciones; las optativas se basan en la Resolución de 25/02/2026 (BOC 04/03/2026). Los ámbitos generales de GB y optativas de diseño propio quedan fuera del catálogo RA/CE por ahora. Las optativas parciales muestran las horas orientativas de cada RA; su configuración de 96 horas sigue siendo decisión del departamento. El currículo no aprueba automáticamente los materiales ni establece la ponderación o secuencia de unidades.
+
+El catálogo se genera desde fuentes oficiales BOE/BOC mediante `python audit/sync-adg-curriculum.py` y se empaqueta como recurso local; el usuario final no necesita internet para consultarlo. El workflow impide generar instaladores si falla la extracción y conserva huellas SHA-256 de las fuentes. El checkout sin catálogo generado mantiene la edición manual y avisa de la ausencia. No se incluyen datos inventados ni se sobrescriben proyectos anteriores. Se han eliminado los accesos Modo ponente, Abrir ChatGPT y Abrir plataforma; la elección de IA, copia de prompts e integración API se mantienen.
+
 ## Disponible en esta alfa (código fuente)
 
-- Interfaz original, biblioteca multimódulo y multiunidad, RA/CE, identidad visual por módulo, normas editoriales, reloj, modo discreto, prompts editables y exportación/importación JSON.
-- ChatGPT, Gemini y DeepSeek seleccionables por unidad; adaptación de instrucciones al proveedor y apertura manual en el navegador. Sin API, sin envío automático de datos.
+- Interfaz original, biblioteca multimódulo y multiunidad, RA/CE, identidad visual por módulo, normas editoriales, reloj, prompts editables y exportación/importación JSON.
+- ChatGPT, Gemini y DeepSeek seleccionables por unidad; adaptación de instrucciones al proveedor. Sin API, sin envío automático de datos.
 - Tauri 2 y almacenamiento SQLite local de la biblioteca como un documento JSON versionado; portapapeles y exportación nativos.
 - El HTML también funciona en navegador con almacenamiento local.
 
@@ -14,6 +20,7 @@ Compositor de prompts para Formación Profesional, cualquier familia, módulo y 
 Requisitos: Windows 10/11, WebView2, herramientas C++ de Visual Studio, Rust estable y Node 22. En PowerShell desde la raíz:
 ```powershell
 npm install
+python audit/sync-adg-curriculum.py
 npm test
 npm run tauri -- icon assets/icon.svg
 cargo test --manifest-path src-tauri/Cargo.toml
@@ -23,7 +30,7 @@ El workflow Windows alfa realiza estos pasos y, si termina correctamente, ofrece
 
 ## Uso
 
-Selecciona módulo, unidad y plataforma. Introduce los textos oficiales o aporta las fuentes directamente a la IA. Pregunta si existen activos gráficos y guía, reutiliza los aprobados y pide autorización antes de completarlos. Copia los prompts y pégalos en el navegador. Comparte únicamente la ventana del chat; el modo discreto no oculta lo que se pega. Guarda copias JSON. Importar una biblioteca sustituye la actual previa confirmación. La biblioteca de originales de SQLite guarda archivos binarios de hasta 20 MiB por archivo, huellas SHA-256, versiones y estado activo/histórico por módulo. Importa originales desde la sección Identidad gráfica y exporta la versión que quieras adjuntar manualmente. Un JSON solo conserva configuración e inventario; la copia SQLite completa incluye originales y configuración. Elige un nombre nuevo para exportaciones y copias. Restauración manual: cierra la aplicación, conserva una copia del archivo actual y sustituye fp360.sqlite3 en la carpeta de datos de la aplicación por una copia íntegra. La interfaz de restauración y el ZIP por módulo siguen pendientes. Eliminar un módulo no borra físicamente sus archivos: quedan recuperables con su configuración/ID anterior. No se verifica todavía el contenido interno de PDF o imágenes ni su resolución; se comprueba extensión, tamaño e integridad de bytes.
+Selecciona módulo, unidad y plataforma. Introduce los textos oficiales o aporta las fuentes directamente a la IA. Pregunta si existen activos gráficos y guía, reutiliza los aprobados y pide autorización antes de completarlos. Copia los prompts y pégalos en el navegador. Guarda copias JSON. Importar una biblioteca sustituye la actual previa confirmación. La biblioteca de originales de SQLite guarda archivos binarios de hasta 20 MiB por archivo, huellas SHA-256, versiones y estado activo/histórico por módulo. Importa originales desde la sección Identidad gráfica y exporta la versión que quieras adjuntar manualmente. Un JSON solo conserva configuración e inventario; la copia SQLite completa incluye originales y configuración. Elige un nombre nuevo para exportaciones y copias. Restauración manual: cierra la aplicación, conserva una copia del archivo actual y sustituye fp360.sqlite3 en la carpeta de datos de la aplicación por una copia íntegra. La interfaz de restauración y el ZIP por módulo siguen pendientes. Eliminar un módulo no borra físicamente sus archivos: quedan recuperables con su configuración/ID anterior. No se verifica todavía el contenido interno de PDF o imágenes ni su resolución; se comprueba extensión, tamaño e integridad de bytes.
 
 ## Hoja de ruta
 
