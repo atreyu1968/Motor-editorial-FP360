@@ -33,3 +33,17 @@ test('Recursos gráficos con relaciones independientes y anclaje de página',asy
  assert.ok(z.file('word/_rels/header1.xml.rels'));assert.ok(z.file('word/media/graphic1.jpg'));
  assert.ok(z.file('word/_rels/header2.xml.rels'));assert.ok(z.file('word/_rels/footer2.xml.rels'));
 });
+
+test('Portada y franjas Word ancladas a la página y no a los márgenes de texto',async()=>{
+ const img={data:'data:image/jpeg;base64,/9j/2Q==',width:100,height:140};
+ const z=await unzip(fixture,{margin:35,vertical:40},{roles:{cover:img,header:img,footer:img}},{draft:false,reviewedProgramming:true});
+ const cases=[['header1.xml',10692000,0],['header2.xml',540000,0],['footer2.xml',432000,10260000]];
+ for(const [name,cy,y] of cases){
+  const xml=await z.file('word/'+name).async('string');
+  assert.ok(xml.includes('<wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>'));
+  assert.ok(xml.includes('<wp:positionV relativeFrom="page"><wp:posOffset>'+y+'</wp:posOffset></wp:positionV>'));
+  assert.ok(xml.includes('<wp:extent cx="7560000" cy="'+cy+'"/>'));
+  assert.match(xml,/<a:srcRect /);
+ }
+ assert.match(await z.file('word/document.xml').async('string'),/REVISADA POR DOCENTE/);
+});
