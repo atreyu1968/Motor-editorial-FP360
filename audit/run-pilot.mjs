@@ -47,14 +47,44 @@ try{
  await page.locator('#newModule').click();assert.equal(await page.locator('[data-workspace="module"]').isVisible(),true);await page.locator('#module').fill('Proyecto de auditoría UI');
  await page.locator('#newUnit').click();assert.equal(await page.locator('[data-workspace="unit"]').isVisible(),true);await page.locator('#unit').fill('Unidad de auditoría UI');
  await open('library');await page.locator('#projectSearch').fill('Unidad de auditoría UI');assert.match(await page.locator('#projectCount').innerText(),/1 unidades/);
- await page.locator('#compact').click();assert.equal(await page.locator('#workspaceNav').isVisible(),false);assert.equal(await page.locator('[data-workspace="prompts"]').isVisible(),true);await page.locator('#compact').click();assert.equal(await page.locator('[data-workspace="library"]').isVisible(),true);
+ assert.equal(await page.locator('#compact').count(),0);assert.equal(await page.getByText('Abrir ChatGPT',{exact:false}).count(),0);assert.equal(await page.locator('#workspaceNav').isVisible(),true);
  await open('home');await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true);await page.screenshot({path:path.join(out,'escritorio-390.png'),fullPage:true});
  await page.setViewportSize({width:1366,height:850});
  await open('security');assert.equal(await page.locator('#restoreDatabase').isDisabled(),true);
  await open('home');
- checks.push('Escritorio: 17 áreas, navegación, búsqueda, borradores, altas y modo ponente; capturas 1366 y 390');
+ checks.push('Escritorio: 17 áreas, navegación, búsqueda, borradores, altas y retirada de accesos de cabecera; capturas 1366 y 390');
 
 
+ // Audit in a separate page to avoid changing the existing pilot fixture.
+ const catPage=await browser.newPage();
+ try{
+  await catPage.goto('http://127.0.0.1:'+server.address().port+'/');
+  await catPage.waitForFunction(()=>window.FP360ADG?.cycles?.length===4);
+  const catalog=await catPage.evaluate(()=>window.FP360ADG);
+  assert.equal(catalog.cycles.reduce((n,c)=>n+c.modules.length,0),54);
+  for(const c of catalog.cycles)for(const m of c.modules){
+   assert.ok(m.outcomes.length>0&&m.outcomes.every(r=>r.criteria.length>0));
+  }
+  await catPage.locator('#workspaceNav button[data-view="module"]').click();
+  await catPage.locator('#adgCycle').selectOption('gm');
+  await catPage.locator('#adgModule').selectOption('0441');
+  assert.match(await catPage.locator('#adgCatalogStatus').innerText(),/5 RA · 41 CE/);
+  const accept=d=>d.accept();catPage.on('dialog',accept);
+  await catPage.locator('#adgCreate').click();
+  await catPage.locator('#unit').fill('Unidad ficticia de comprobación');
+  await catPage.locator('#unit').dispatchEvent('change');
+  await catPage.locator('[data-ce="RA4.a"]').check();
+  await catPage.locator('[data-ce="RA4.e"]').check();
+  await catPage.locator('#adgApplyCE').click();
+  assert.equal(await catPage.evaluate(()=>U().curriculum.outcomes[0].id),'RA4');
+  assert.equal(await catPage.evaluate(()=>U().curriculum.outcomes[0].criteria.length),2);
+  assert.equal(await catPage.evaluate(()=>U().production.contextReview),'');
+  await catPage.reload();
+  await catPage.waitForFunction(()=>U().curriculum?.outcomes[0].criteria.length===2);
+  catPage.off('dialog',accept);
+  await catPage.screenshot({path:path.join(out,'catalogo-adg.png'),fullPage:true});
+  checks.push('Catálogo ADG: cuatro ciclos, 54 entradas, selección literal 0441 y persistencia sin aprobación');
+ }finally{await catPage.close();}
  const sample=pilot();
  await open('portfolio');
  const pf=structuredClone(sample.portfolio);pf.module='Proyecto de auditoría UI';pf.unit='Unidad de auditoría UI';
