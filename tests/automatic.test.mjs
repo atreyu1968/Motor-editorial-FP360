@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import {pilot} from '../audit/pilot-fixture.mjs';
 import {curriculumText,batchRequest} from '../editorial/visual.mjs';
-import {preflightAutomatic,runAutomaticProduction,draftModuleReports,buildAutomaticDraftZip,planFromSelectedCurricula,inspectModuleProduction,moduleProductionStamp,buildExamRosterZip,normalizeEdition,forkModuleEdition,reuseEditionMaterials} from '../editorial/production.mjs';
+import {preflightAutomatic,runAutomaticProduction,draftModuleReports,buildAutomaticDraftZip,planFromSelectedCurricula,inspectModuleProduction,moduleProductionStamp,buildExamRosterZip,normalizeEdition,forkModuleEdition,reuseEditionMaterials,normalizeProgramming,programmingManualFields,programmingAiFields,programmingPrompt,acceptProgrammingNarrative,inspectProgramming,programmingHtml,legalSourceUrls,legalFresh,makeLegalSnapshot,inspectProduction} from '../editorial/production.mjs';
 import {parseRoster,mergeRoster,gradeDelivery,appendRecord,evaluate} from '../editorial/gradebook.mjs';
 import {assignExam} from '../editorial/exam.mjs';
 
@@ -145,4 +145,37 @@ test('Ediciones de distinto curso: copia selectiva, IDs nuevos y aislamiento de 
  empty.units[0]=imported.unit;
  assert.equal(reuseEditionMaterials(m,u,empty,empty.units[0],['portfolioDocs'],id,validate).added,0);
  assert.throws(()=>normalizeEdition({academicYear:'2026/2028'},m.id),/consecutivos/);
+});
+
+
+test('Programación alineada con unidades e instrumentos: contraste oficial simulado, revisión e invalidación por cambios',async()=>{
+ const {m,u,portfolio}=pilot();
+ m.family='Administración y Gestión';m.cycle='Ciclo ficticio';m.territory='Canarias';m.edition={academicYear:'2026/2027',label:'Auditoría'};
+ u.hours='96';u.curriculum={module:m.module,source:m.sources,outcomes:portfolio.outcomes};Object.assign(u,curriculumText(u.curriculum));
+ const record={code:m.code,title:m.module,source:'Fuente curricular ficticia de prueba',outcomes:portfolio.outcomes,contents:['Contenidos ficticios'],hoursAnnual:96};
+ const facts=Object.fromEntries(programmingManualFields.map(([id])=>[id,'Dato ficticio de auditoría']));
+ facts.teacher='DOCENTE_FICTICIO_PRIVADO';facts.hours='96';facts.law='Referencia ficticia de prueba https://www.boe.es/buscar/act.php?id=BOE-A-2023-16889';facts.lawDate=new Date().toISOString().slice(0,10);
+ m.programming={...normalizeProgramming(null),facts};
+ let r=await inspectProduction(m,u,validate);u.production.contextReview=r.base;
+ for(const t of r.tasks){r=await inspectProduction(m,u,validate);const current=r.tasks.find(x=>x.id===t.id);assert.ok(current.ready,t.title);u.production.reviews[t.id]=current.stamp;}
+ const urls=legalSourceUrls(m,record);
+ const pages=urls.map(url=>({url,title:'Página oficial simulada',text:'Contenido sintético de prueba. '.repeat(15),links:[]}));
+ const snapshot=await makeLegalSnapshot(urls,pages);assert.ok(legalFresh(snapshot));
+ assert.equal((await makeLegalSnapshot(urls,pages,new Date(Date.now()+1000).toISOString())).digest,snapshot.digest);
+ await assert.rejects(()=>programmingPrompt(m,record),/normativa actualizada/);
+ m.programming.legal=snapshot;m.programming.legalApproval=snapshot.digest;
+ const req=await programmingPrompt(m,record);assert.ok(!req.prompt.includes('DOCENTE_FICTICIO_PRIVADO'));assert.ok(!req.prompt.includes('FICTICIO_1'));
+ const sections=Object.fromEntries(programmingAiFields.map(([id])=>[id,'Redacción sintética para comprobación.']));
+ m.programming=acceptProgrammingNarrative({schema:'fp360.programming.narrative.v1',sections},m.programming,req.basis,{method:'manual'});
+ let report=await inspectProgramming(m,record,validate);
+ assert.deepEqual(report.errors,[]);assert.equal(report.approved,false);m.programming.review=report.stamp;
+ report=await inspectProgramming(m,record,validate);assert.equal(report.approved,true);
+ assert.match(programmingHtml(report),/Portafolio/);assert.match(programmingHtml(report),/Peso en módulo/);assert.ok(!JSON.stringify(report).includes('FICTICIO_1'));
+ const changed=await makeLegalSnapshot(urls,pages.map((p,i)=>i===0?{...p,text:p.text+' Nueva disposición ficticia.'}:p));
+ assert.notEqual(changed.digest,snapshot.digest);
+ m.programming.legal=changed;report=await inspectProgramming(m,record,validate);assert.equal(report.approved,false);assert.ok(report.errors.some(x=>x.includes('Consulta normativa')));
+ m.programming.legal=snapshot;u.hours='95';report=await inspectProgramming(m,record,validate);assert.ok(report.errors.some(x=>x.includes('suma de horas')));assert.equal(report.approved,false);
+ u.hours='96';u.editorialDocs.find(x=>x.doc.type==='manual').doc.title='Maestro modificado';report=await inspectProgramming(m,record,validate);assert.ok(report.errors.some(x=>x.includes('revisión docente pendiente')));
+ assert.equal(legalFresh({...snapshot,checkedAt:'2000-01-01T00:00:00Z'}),false);
+ await assert.rejects(()=>makeLegalSnapshot(urls,pages.slice(1)),/incompleta/);
 });
