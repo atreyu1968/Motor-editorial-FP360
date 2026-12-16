@@ -42,9 +42,10 @@ export function simulateLibraryGrades(lib){
    for(const x of instruments){
     if(x.portfolio){
      const {id:version,doc:d}=x.portfolio,manual={};
+     const targetActivity=x===recovery?d.activities.filter(a=>a.ce===target).sort((a,b)=>b.points-a.points)[0]:null;
      const answers=d.activities.map(a=>{
       let value;
-      const bad=i===3||(i===1&&a.kind==='open');
+      const bad=i===3||(i===1&&a.kind==='open')||(i===2&&a.id===targetActivity?.id);
       if(a.kind==='open'){value='Respuesta sintética para comprobar el circuito, no evidencia real.';manual[a.id]={points:bad?0:a.rubric.at(-1).points,comment:'Valoración sintética.'};}
       else if(a.kind==='choice')value=bad?(a.correct+1)%a.options.length:a.correct;
       else{
@@ -75,6 +76,10 @@ export function simulateLibraryGrades(lib){
    const compact=g=>({percent:g.percent,passed:g.passed,pending:g.pending,passedCE:g.passedCE,totalCE:g.totalCE,outcomes:g.outcomes.map(r=>({id:r.id,percent:r.percent,passed:r.passed}))});
    if(i===0&&Math.abs(after.percent-100)>1e-8)throw Error('Caso perfecto no obtiene 100.');
    if(i===2&&recovery&&after.percent!==null&&before.percent!==null&&after.percent+1e-8<before.percent)throw Error('Recuperación correcta reduce el resultado.');
+   if(i===2&&recovery){
+    const old=before.outcomes.flatMap(r=>r.criteria),updated=after.outcomes.flatMap(r=>r.criteria);
+    if(old.some((c,j)=>c.id!==target&&c.percent!==updated[j].percent))throw Error('Recuperación altera un CE ajeno.');
+   }
    if(i===3&&after.percent!==0)throw Error('Caso incorrecto no obtiene 0.');
    if(i===4&&lastExam&&after.pending===0)throw Error('No se detecta la evidencia ausente.');
    grades.push({student,profile:['perfecto','rúbricas abiertas a cero','recuperación selectiva','incorrecto','último examen ausente'][i],before:compact(before),after:compact(after)});
