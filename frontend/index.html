@@ -1391,7 +1391,7 @@ function refreshADGUnit(){
  status.textContent=mod.code+' · '+mod.title+' · '+mod.outcomes.length+' RA · '+mod.outcomes.reduce((n,r)=>n+r.criteria.length,0)+' CE · '+(mod.year||'')+' · '+(mod.hoursAnnual||'—')+' h de módulo (referencia). Selecciona únicamente los que se trabajan en esta unidad.'+(mod.note?' '+mod.note:'');
  const all=makeEl('button','small secondary','Marcar / desmarcar todos los CE del módulo');all.onclick=()=>{const fields=[...root.querySelectorAll('input[data-ce]')],checked=fields.some(f=>!f.checked);for(const field of fields)field.checked=checked;};root.append(all);
  for(const ra of mod.outcomes){
-  const block=makeEl('details');block.open=current.size===0||ra.criteria.some(c=>current.has(c.id));block.append(makeEl('summary','',ra.id+' · '+ra.text));
+  const block=makeEl('details');block.open=current.size===0||ra.criteria.some(c=>current.has(c.id));block.append(makeEl('summary','',ra.id+(mod.raHours?.[ra.id]?' · '+mod.raHours[ra.id]+' h orientativas':'')+' · '+ra.text));
   const selectRA=makeEl('button','small secondary','Marcar / desmarcar todos los CE de '+ra.id);
   selectRA.onclick=()=>{const fields=[...block.querySelectorAll('input[type="checkbox"]')],checked=fields.some(f=>!f.checked);for(const field of fields)field.checked=checked;};
   block.append(selectRA);
@@ -1431,13 +1431,13 @@ function mountADGCatalog(module,unit){
  panel.append(label1,cycle,label2,mod,status,create);module.before(panel);
  const catalog=window.FP360ADG,cycles=catalog?.cycles||[];
  opt(cycle,'','Selecciona ciclo');for(const c of cycles)opt(cycle,c.id,c.title);
- cycle.onchange=()=>{mod.replaceChildren();opt(mod,'','Selecciona módulo');const c=cycles.find(x=>x.id===cycle.value);for(const r of c?.modules||[])opt(mod,r.code,r.code+' · '+r.title);mod.onchange();};
+ cycle.onchange=()=>{mod.replaceChildren();opt(mod,'','Selecciona módulo');const c=cycles.find(x=>x.id===cycle.value);for(const r of c?.modules||[])opt(mod,r.code,r.code+' · '+r.title+(r.optional?' (optativa)':''));mod.onchange();};
  mod.onchange=()=>{const c=cycles.find(x=>x.id===cycle.value),r=c?.modules.find(x=>x.code===mod.value);create.disabled=!r;status.textContent=r?r.outcomes.length+' RA · '+r.outcomes.reduce((n,x)=>n+x.criteria.length,0)+' CE · '+(r.year||'Curso pendiente')+' · '+(r.hoursAnnual||'—')+' h de módulo (referencia BOC 13/11/2024) · Fuente: '+r.source+(r.note?' · '+r.note:''):cycles.length?'Catálogo local · '+catalog.retrieved:'Catálogo no generado en esta compilación. Utiliza la ficha manual; no se simulan datos curriculares.';};
  create.onclick=()=>{
   if(restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy||aiBusy||prodBusy||rvBusy)return;
   const c=cycles.find(x=>x.id===cycle.value),r=c?.modules.find(x=>x.code===mod.value);if(!r||!safeLeave())return;
   if(!confirm('Crear un proyecto nuevo de '+r.code+' · '+r.title+' sin modificar los proyectos guardados. ¿Continuar?'))return;
-  const m=makeModule({family:catalog.family,cycle:c.title,module:r.title,code:r.code,year:r.year||'',territory:'Canarias',sources:'Currículo básico oficial: '+r.source+'\nConcreción autonómica: '+catalog.regional});
+  const m=makeModule({family:catalog.family,cycle:c.title,module:r.title,code:r.code,year:r.year||'',territory:'Canarias',sources:'Currículo básico oficial: '+r.source+'\nConcreción autonómica: '+(r.regionalSource||catalog.regional)+(r.note?'\n'+r.note:'')});
   state.modules.push(m);state.mid=m.id;state.uid=m.units[0].id;fill();showWorkspace('unit');$('unit').focus();
  };
  cycle.onchange();
