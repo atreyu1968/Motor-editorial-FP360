@@ -69,9 +69,9 @@ const resources=[['plan','Diseño de unidad / matriz curricular'],['manual','Man
 const mFields=['family','cycle','module','code','year','territory','sources','assessment','audience','identity','assets','approved','margin','vertical','cell','cellV','boxPad','font','style']; const uFields=['provider','unit','hours','session','ra','ce','contents','scenario','constraints','extras','activityCount','slideCount','infoCount','questionCount'];
 const defaultsM={family:'',cycle:'',module:'',code:'',year:'',territory:'Canarias',sources:'',assessment:'',audience:'',identity:'ask',assets:'',approved:false,margin:20,vertical:25,cell:3,cellV:2.5,boxPad:4,font:11,style:'',assetInventory:''};const defaultsU={provider:'ChatGPT',unit:'',hours:'',session:120,ra:'',ce:'',contents:'',scenario:'',constraints:'',extras:'',activityCount:12,slideCount:10,infoCount:5,questionCount:90,selected:['plan','manual','slides','info','activities','case','html'],marks:[],edits:{},current:'context',editorialDocs:[],practiceDocs:[],portfolioDocs:[],examDocs:[],curriculum:null,batch:null,auditRules:[],production:{choices:{},reviews:{},contextReview:''}};
 const uid=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,9);
-const makeUnit=(x={})=>({...defaultsU,selected:[...defaultsU.selected],marks:[],edits:{},editorialDocs:[],practiceDocs:[],portfolioDocs:[],examDocs:[],curriculum:null,batch:null,auditRules:[],production:{choices:{},reviews:{},contextReview:''},id:uid(),...x});const makeModule=(x={})=>({...defaultsM,id:uid(),units:[makeUnit()],gradeBook:{plan:null,records:[]},...x});
+const makeUnit=(x={})=>({...defaultsU,selected:[...defaultsU.selected],marks:[],edits:{},editorialDocs:[],practiceDocs:[],portfolioDocs:[],examDocs:[],curriculum:null,batch:null,auditRules:[],production:{choices:{},reviews:{},contextReview:''},id:uid(),...x});const makeModule=(x={})=>({...defaultsM,id:uid(),units:[makeUnit()],gradeBook:{plan:null,records:[]},apiLedger:{limit:0,budget:0,rates:[],entries:[]},...x});
 function initial(){const m=makeModule();return {version,modules:[m],mid:m.id,uid:m.units[0].id};}
-function normalize(raw){if(!raw||raw.version!==version||!Array.isArray(raw.modules)||!raw.modules.length)throw Error('Formato de biblioteca no compatible');const seen=new Set();let modules=raw.modules.map(o=>{if(!o||!Array.isArray(o.units)||!o.units.length)throw Error('Módulo sin unidades');let m=makeModule();for(const f of mFields){if(f==='approved')m[f]=o[f]===true;else if(typeof o[f]==='string'||typeof o[f]==='number')m[f]=o[f];}m.assetInventory=typeof o.assetInventory==='string'?o.assetInventory:'';if(!['ask','existing','partial','create'].includes(m.identity))m.identity='ask';if(m.identity==='ask')m.approved=false;m.id=String(o.id||uid());if(seen.has(m.id))m.id=uid();seen.add(m.id);m.units=o.units.map(a=>{let u=makeUnit();for(const f of uFields)if(typeof a[f]==='string'||typeof a[f]==='number')u[f]=a[f];if(!['ChatGPT','Gemini','DeepSeek'].includes(u.provider))u.provider='ChatGPT';u.id=String(a.id||uid());if(seen.has(u.id))u.id=uid();seen.add(u.id);u.selected=Array.isArray(a.selected)?resources.map(r=>r[0]).filter(k=>a.selected.includes(k)):[...defaultsU.selected];u.marks=Array.isArray(a.marks)?a.marks.filter(x=>typeof x==='string'):[];u.edits={};if(a.edits&&typeof a.edits==='object')for(const [k,v] of Object.entries(a.edits))if(['context','identity','audit','package','scenario',...resources.map(r=>r[0])].includes(k)&&typeof v==='string')u.edits[k]=v;u.current=String(a.current||'context');u.editorialDocs=normalizeEditorialDocs(a.editorialDocs);u.practiceDocs=normalizePracticeDocs(a.practiceDocs);u.portfolioDocs=normalizePortfolioDocs(a.portfolioDocs);u.examDocs=normalizeExamDocs(a.examDocs);u.curriculum=a.curriculum==null?null:window.FP360VISUAL.normalizeCurriculum(a.curriculum);u.batch=a.batch==null?null:window.FP360VISUAL.normalizeBatch(a.batch);u.auditRules=a.auditRules==null?[]:window.FP360PRODUCTION.normalizeAuditRules(a.auditRules);u.production=a.production===undefined?{choices:{},reviews:{},contextReview:''}:window.FP360PRODUCTION.normalizeProduction(a.production);return u});m.gradeBook=o.gradeBook===undefined?{plan:null,records:[]}:window.FP360GRADE.normalizeBook(o.gradeBook);return m});let m=modules.find(x=>x.id===raw.mid)||modules[0];let u=m.units.find(x=>x.id===raw.uid)||m.units[0];return {version,modules,mid:m.id,uid:u.id};}
+function normalize(raw){if(!raw||raw.version!==version||!Array.isArray(raw.modules)||!raw.modules.length)throw Error('Formato de biblioteca no compatible');const seen=new Set();let modules=raw.modules.map(o=>{if(!o||!Array.isArray(o.units)||!o.units.length)throw Error('Módulo sin unidades');let m=makeModule();for(const f of mFields){if(f==='approved')m[f]=o[f]===true;else if(typeof o[f]==='string'||typeof o[f]==='number')m[f]=o[f];}m.assetInventory=typeof o.assetInventory==='string'?o.assetInventory:'';if(!['ask','existing','partial','create'].includes(m.identity))m.identity='ask';if(m.identity==='ask')m.approved=false;m.id=String(o.id||uid());if(seen.has(m.id))m.id=uid();seen.add(m.id);m.units=o.units.map(a=>{let u=makeUnit();for(const f of uFields)if(typeof a[f]==='string'||typeof a[f]==='number')u[f]=a[f];if(!['ChatGPT','Gemini','DeepSeek'].includes(u.provider))u.provider='ChatGPT';u.id=String(a.id||uid());if(seen.has(u.id))u.id=uid();seen.add(u.id);u.selected=Array.isArray(a.selected)?resources.map(r=>r[0]).filter(k=>a.selected.includes(k)):[...defaultsU.selected];u.marks=Array.isArray(a.marks)?a.marks.filter(x=>typeof x==='string'):[];u.edits={};if(a.edits&&typeof a.edits==='object')for(const [k,v] of Object.entries(a.edits))if(['context','identity','audit','package','scenario',...resources.map(r=>r[0])].includes(k)&&typeof v==='string')u.edits[k]=v;u.current=String(a.current||'context');u.editorialDocs=normalizeEditorialDocs(a.editorialDocs);u.practiceDocs=normalizePracticeDocs(a.practiceDocs);u.portfolioDocs=normalizePortfolioDocs(a.portfolioDocs);u.examDocs=normalizeExamDocs(a.examDocs);u.curriculum=a.curriculum==null?null:window.FP360VISUAL.normalizeCurriculum(a.curriculum);u.batch=a.batch==null?null:window.FP360VISUAL.normalizeBatch(a.batch);u.auditRules=a.auditRules==null?[]:window.FP360PRODUCTION.normalizeAuditRules(a.auditRules);u.production=a.production===undefined?{choices:{},reviews:{},contextReview:''}:window.FP360PRODUCTION.normalizeProduction(a.production);return u});m.gradeBook=o.gradeBook===undefined?{plan:null,records:[]}:window.FP360GRADE.normalizeBook(o.gradeBook);m.apiLedger=window.FP360PRODUCTION.normalizeApiLedger(o.apiLedger);return m});let m=modules.find(x=>x.id===raw.mid)||modules[0];let u=m.units.find(x=>x.id===raw.uid)||m.units[0];return {version,modules,mid:m.id,uid:u.id};}
 
 const EDITORIAL_VERSION='fp360.editorial.v1';
 const EDITORIAL_TYPES={manual:'alumnado',guide:'profesorado',activities:'alumnado',solutions:'profesorado',case:'alumnado',unit_plan:'profesorado',presentation:'alumnado',infographic:'alumnado'};
@@ -612,7 +612,7 @@ $('aiSend').onclick=async()=>{
  if(!Number.isInteger(maxTokens)||maxTokens<256||maxTokens>32768)throw Error('Límite de salida inválido.');
  if(!confirm('Enviar una petición a '+provider+' / '+model+' con un máximo de '+maxTokens+' tokens de salida. Puede generar cargos. ¿Continuar?'))return;
  aiBusy=true;aiClearResult();const requestKey=aiContext(),job=guidedJob,bjob=batchJob;$('aiKey').value='';aiInvalidate();$('aiSend').disabled=true;aiStatus('Petición en curso. No se reintenta automáticamente.');
- const r=await native('api_generate',{provider,model,prompt,apiKey,maxTokens});
+ const r=await trackedApiGenerate({provider,model,prompt,apiKey,maxTokens},'generation');
  if(requestKey!==aiContext()||job!==guidedJob||bjob!==batchJob||prompt!==$('aiPrompt').value||type!==$('aiType').value){aiStatus('El contexto ha cambiado durante la petición. Respuesta descartada; puede haber consumo.',true);return}
  aiResult={text:r.text,type,job,bjob};aiRequestKey=requestKey;$('aiOutput').value=r.text;$('aiCopy').disabled=false;$('aiTransfer').disabled=type==='free';
  const tokens=x=>x==null?'no informado':String(x);
@@ -956,7 +956,7 @@ $('rvSend').onclick=async()=>{
   if(a.provider==='Otro'||!key)throw Error('Selecciona proveedor API admitido e introduce la clave.');
   if(!confirm('¿Enviar exclusivamente esta petición revisada a '+a.provider+' / '+a.model+'? Puede generar cargos.'))return;
   rvBusy=true;$('rvSend').disabled=true;$('rvKey').value='';$('rvConsent').checked=false;rvClearProposal();$('rvOutput').value='';rvStatus('Petición en curso, sin reintentos.');
-  const r=await native('api_generate',{provider:a.provider,model:a.model,prompt:a.prompt,apiKey:key,maxTokens:8192});
+  const r=await trackedApiGenerate({provider:a.provider,model:a.model,prompt:a.prompt,apiKey:key,maxTokens:8192},'review');
   if(seq!==rvSeq||rvCurrent()!==session||rvBatch!==batch||rvPrepared!==prepared||$('rvProvider').value!==a.provider||$('rvModel').value.trim()!==a.model)throw Error('Contexto modificado. Respuesta descartada; puede haber consumo.');
   const items=rv().parseProposal(r.text,batch.bindings);$('rvOutput').value=r.text;rvRender(items,{method:'api',provider:a.provider,model:a.model});
   rvStatus('Propuesta recibida. Tokens totales: '+(r.totalTokens??'no informado')+'. Ninguna nota incorporada automáticamente.');
@@ -1161,7 +1161,7 @@ function showWorkspace(key,scroll=true){
  const def=workspaceDefinitions.find(d=>d[0]===key);$('workspaceTitle').textContent=def[2];$('workspaceDescription').textContent=def[3];
  if(key==='home')updateWorkspaceSummary();
  if(key==='library')updateProjectResults();
- if(key==='production'){refreshProduction();refreshModuleControl();}if(key==='api'){genRefresh();batchRefresh();}
+ if(key==='production'){refreshProduction();refreshModuleControl();}if(key==='api'){genRefresh();batchRefresh();renderApiLedger();}
  if(scroll)window.scrollTo({top:0,behavior:'instant'});
 }
 function togglePresenter(){
@@ -1358,6 +1358,34 @@ async function exportWholeModule(audience){
  }catch(e){tell(String(e),true)}
  finally{prodBusy=false;refreshProduction();refreshModuleControl();}
 }
+async function trackedApiGenerate(args,source){
+ const m=M(),unitId=U().id,original=JSON.stringify(m.apiLedger);
+ const p=await prod().prepareApiEntry(m.apiLedger,{id:uid(),unitId,provider:args.provider,model:args.model,source,prompt:args.prompt,maxTokens:args.maxTokens,date:new Date().toISOString()});
+ if(M()!==m||U().id!==unitId||JSON.stringify(m.apiLedger)!==original)throw Error('El registro de consumo cambió. Prepara otra vez la petición.');
+ if(p.duplicate&&!confirm('Ya consta una petición idéntica (incluidas las fallidas). Repetirla puede generar nuevos cargos. ¿Autorizar repetición?'))throw Error('Repetición cancelada.');
+ if(p.budget&&(!p.rate||p.unknown)&&!confirm('Hay tarifas o consumos sin conocer. El umbral monetario no puede garantizarse. Consulta la cuenta del proveedor. ¿Continuar?'))throw Error('Envío cancelado.');
+ const previous=m.apiLedger;
+ m.apiLedger=p.next;
+ if(edBytes(JSON.stringify(state))>28*1024*1024){m.apiLedger=previous;throw Error('Biblioteca superior a 28 MiB: no se enviará la petición.');}
+ save();await writeQueue;
+ if(saveFailed||!nativeReady||M()!==m||U().id!==unitId)throw Error('No se pudo confirmar el registro previo. No se ha enviado la petición.');
+ let r;
+ try{r=await native('api_generate',args);}
+ catch(e){m.apiLedger=prod().settleApiEntry(m.apiLedger,p.entry.id,null,p.rate);save();await writeQueue;if(M()===m)renderApiLedger();throw e;}
+ m.apiLedger=prod().settleApiEntry(m.apiLedger,p.entry.id,r,p.rate);
+ save();await writeQueue;if(M()===m)renderApiLedger();
+ if(saveFailed)throw Error('Respuesta recibida pero no se pudo guardar el consumo. Consulta la cuenta del proveedor; no repitas automáticamente.');
+ return r;
+}
+function renderApiLedger(){
+ if(!workspaceMounted||!$('apiLedgerSummary'))return;
+ const l=prod().normalizeApiLedger(M().apiLedger),s=prod().apiLedgerSummary(l);
+ $('apiLedgerSummary').textContent=s.requests+' peticiones registradas · '+s.input+' tokens de entrada · '+s.output+' de salida · '+s.total+' totales informados · '+s.knownCost.toFixed(4)+' EUR estimados con datos completos · '+s.unknown+' sin coste calculable · '+s.pending+' pendientes o interrumpidas.';
+ $('apiLedgerLimit').value=l.limit;$('apiLedgerBudget').value=l.budget;
+ const rows=$('apiLedgerRows');rows.replaceChildren();
+ for(const r of l.rates)rows.append(makeEl('p','muted',r.provider+' / '+r.model+' · '+r.input+' EUR/M entrada · '+r.output+' EUR/M salida'));
+ for(const e of l.entries.slice(-20).reverse())rows.append(makeEl('p','muted',e.date+' · '+e.provider+' / '+e.model+' · '+e.source+' · '+e.status+' · '+(e.totalTokens??'tokens no informados')+' · '+(e.cost===null?'coste desconocido':e.cost.toFixed(4)+' EUR')));
+}
 function mountWorkspace(){
  const main=document.querySelector('main'),settings=$('settings'),right=main.querySelector('section:not(#settings)');
  const lib=settings.children[0],module=settings.children[1],unit=settings.children[2],materials=settings.children[3];
@@ -1408,7 +1436,19 @@ function mountWorkspace(){
  const planExport=makeEl('button','secondary','Exportar previsión reservada');planExport.id='modulePlanExport';planExport.disabled=true;
  planPanel.append(planLabel,planBatch,planSummary,makeEl('p','muted','Previsión orientativa de peticiones iniciales. No estima coste ni tokens. No modifica las cantidades guardadas ni obliga a regenerar maestros existentes.'),planRows,planExport);
  const controlRows=makeEl('div');controlRows.id='moduleControlRows';control.append(controlStatus,itinerary,planPanel,controlBar,moduleExportStatus,controlRows);
- const groups={home:[home],library:[searchPanel,lib],module:[module],unit:[unit],identity:[identity],materials:[materials],prompts:[$('timerPanel'),findPanel('steps'),$('currentPanel')],editorial:[$('editorialPanel')],practice:[findPanel('prInput')],production:[control,findPanel('prodRows')],portfolio:[findPanel('pfInput')],exam:[findPanel('exInput')],grade:[findPanel('gbPlan')],review:[findPanel('rvSelect')],api:[findPanel('aiPrompt')],security:[safety],help:[$('about'),right.lastElementChild]};
+ const ledgerPanel=makeEl('div','panel');ledgerPanel.append(makeEl('h2','','Consumo API y presupuesto del módulo'),makeEl('p','muted','Registro local de generación y revisión. Introduce tarifas en EUR por millón de tokens. Umbral de coste conocido, no límite de facturación del proveedor. No registra claves, texto de peticiones ni respuestas.'));
+ const ledgerSummary=makeEl('p');ledgerSummary.id='apiLedgerSummary';ledgerSummary.setAttribute('aria-live','polite');ledgerPanel.append(ledgerSummary);
+ const ledgerField=(id,label,type,value)=>{const lab=makeEl('label','',label);lab.htmlFor=id;const input=makeEl('input');input.id=id;input.type=type;input.value=value;ledgerPanel.append(lab,input);return input;};
+ const lim=ledgerField('apiLedgerLimit','Máximo de peticiones del módulo (0 = sin límite)','number',0),bud=ledgerField('apiLedgerBudget','Umbral de coste conocido en EUR (0 = sin límite)','number',0);lim.min=0;lim.step=1;bud.min=0;bud.step='0.01';
+ const ratesProvider=makeEl('select');ratesProvider.id='apiLedgerProvider';for(const p of ['OpenAI','Gemini','DeepSeek'])opt(ratesProvider,p,p);
+ const providerLabel=makeEl('label','','Proveedor de la tarifa');providerLabel.htmlFor=ratesProvider.id;ledgerPanel.append(providerLabel,ratesProvider);
+ const modelField=ledgerField('apiLedgerModel','Modelo exacto','text',''),priceIn=ledgerField('apiLedgerInput','EUR por millón de tokens de entrada','number',''),priceOut=ledgerField('apiLedgerOutput','EUR por millón de tokens de salida','number','');priceIn.min=priceOut.min=0;priceIn.step=priceOut.step='any';
+ const saveLimits=makeEl('button','secondary','Guardar límites'),saveRate=makeEl('button','secondary','Guardar tarifa'),ledgerExport=makeEl('button','secondary','Exportar consumo reservado');
+ saveLimits.onclick=()=>{try{if(aiBusy||rvBusy||restoreBusy)return;if(!lim.value.trim()||!bud.value.trim())throw Error('Completa ambos límites.');const m=M();m.apiLedger=prod().normalizeApiLedger({...m.apiLedger,limit:Number(lim.value),budget:Number(bud.value)});save();renderApiLedger();notice('Límites locales guardados.');}catch(e){notice(String(e),true);}};
+ saveRate.onclick=()=>{try{if(aiBusy||rvBusy||restoreBusy)return;if(!modelField.value.trim()||!priceIn.value.trim()||!priceOut.value.trim())throw Error('Completa modelo y tarifas.');const m=M(),r={provider:ratesProvider.value,model:modelField.value.trim(),input:Number(priceIn.value),output:Number(priceOut.value)};m.apiLedger=prod().normalizeApiLedger({...m.apiLedger,rates:[...m.apiLedger.rates.filter(x=>x.provider!==r.provider||x.model!==r.model),r]});save();renderApiLedger();notice('Tarifa guardada para futuras peticiones.');}catch(e){notice(String(e),true);}};
+ ledgerExport.onclick=()=>{const l=prod().normalizeApiLedger(M().apiLedger);download('FP360_consumo_API_RESERVADO.json',JSON.stringify({schema:'fp360.api.ledger.v1',module:M().module,...l,summary:prod().apiLedgerSummary(l)},null,2),'application/json');};
+ const ledgerBar=makeEl('div','bar');ledgerBar.append(saveLimits,saveRate,ledgerExport);const ledgerRows=makeEl('div');ledgerRows.id='apiLedgerRows';ledgerPanel.append(ledgerBar,ledgerRows);
+ const groups={home:[home],library:[searchPanel,lib],module:[module],unit:[unit],identity:[identity],materials:[materials],prompts:[$('timerPanel'),findPanel('steps'),$('currentPanel')],editorial:[$('editorialPanel')],practice:[findPanel('prInput')],production:[control,findPanel('prodRows')],portfolio:[findPanel('pfInput')],exam:[findPanel('exInput')],grade:[findPanel('gbPlan')],review:[findPanel('rvSelect')],api:[ledgerPanel,findPanel('aiPrompt')],security:[safety],help:[$('about'),right.lastElementChild]};
  const nav=makeEl('nav');nav.id='workspaceNav';nav.setAttribute('aria-label','Áreas de trabajo');
  const ns=makeEl('input');ns.type='search';ns.id='navSearch';ns.placeholder='Buscar herramienta…';ns.setAttribute('aria-label','Buscar herramienta');nav.append(ns);
  const content=makeEl('section');content.id='workspaceContent';content.append(strip);
