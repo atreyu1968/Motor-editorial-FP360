@@ -124,6 +124,92 @@ pub fn apply_restore(app:tauri::AppHandle,state:tauri::State<'_,RestoreState>,to
  let mut c=super::connect(&app)?;
  apply(&mut c,&staged,&dir.join("recovery"),expected.as_deref()).map(|p|p.to_string_lossy().into_owned())
 }
+// A portable module uses the same validated schema as a full backup. Credentials
+// are in a different, DPAPI-protected directory and cannot enter this transfer.
+fn export_module_to(c:&Connection,module_id:&str,include_evaluation:bool,target:&Path)->R<()>{
+ if target.exists(){return Err("Elige otro nombre: no se sobrescriben archivos.".into())}
+ let tx=c.unchecked_transaction().map_err(err)?;
+ let raw=super::load(&tx)?.ok_or("Biblioteca vacía.")?;
+ let mut root:serde_json::Value=serde_json::from_str(&raw).map_err(err)?;
+ let mut module=root["modules"].as_array().and_then(|a|a.iter().find(|m|m["id"].as_str()==Some(module_id))).cloned().ok_or("Módulo no encontrado.")?;
+ if !include_evaluation{
+  if module["gradeBook"]["plan"].is_object(){module["gradeBook"]["plan"]["students"]=serde_json::json!([]);}
+  if module["gradeBook"].is_object(){module["gradeBook"]["records"]=serde_json::json!([]);}
+  module["apiLedger"]=serde_json::json!({"limit":0,"budget":0,"rates":[],"entries":[]});
+ }
+ let first=module["units"].as_array().and_then(|a|a.first()).and_then(|u|u["id"].as_str()).ok_or("Unidad sin identificador.")?.to_owned();
+ root=serde_json::json!({"version":1,"modules":[module],"mid":module_id,"uid":first});
+ let payload=root.to_string();validate(&payload)?;
+ let temp=tempfile::Builder::new().prefix("fp360-module-").suffix(".sqlite3").tempfile_in(target.parent().ok_or("Carpeta no válida.")?).map_err(err)?.into_temp_path();
+ {
+  let mut dest=database(&temp)?;let d=dest.transaction().map_err(err)?;
+  super::store(&d,&payload)?;
+  let mut st=tx.prepare("SELECT id,module_id,role,slot,name,version,sha256,size,active,data,created_at FROM assets WHERE module_id=?1 ORDER BY id").map_err(err)?;
+  let mut rows=st.query([module_id]).map_err(err)?;
+  while let Some(r)=rows.next().map_err(err)?{
+   d.execute("INSERT INTO assets(id,module_id,role,slot,name,version,sha256,size,active,data,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![r.get::<_,i64>(0).map_err(err)?,r.get::<_,String>(1).map_err(err)?,r.get::<_,String>(2).map_err(err)?,r.get::<_,String>(3).map_err(err)?,r.get::<_,String>(4).map_err(err)?,r.get::<_,i64>(5).map_err(err)?,r.get::<_,String>(6).map_err(err)?,r.get::<_,i64>(7).map_err(err)?,r.get::<_,i64>(8).map_err(err)?,r.get::<_,Vec<u8>>(9).map_err(err)?,r.get::<_,String>(10).map_err(err)?]).map_err(err)?;
+  }
+  d.commit().map_err(err)?;transfer(&dest,None,true)?;
+ }
+ std::fs::OpenOptions::new().read(true).write(true).open(&temp).map_err(err)?.sync_all().map_err(err)?;
+ temp.persist_noclobber(target).map_err(err)?;Ok(())
+}
+#[tauri::command]
+pub async fn export_module(app:tauri::AppHandle,module_id:String,include_evaluation:bool)->R<bool>{
+ let Some(file)=rfd::AsyncFileDialog::new().set_file_name("FP360_modulo_portable_RESERVADO.sqlite3").add_filter("Módulo FP360",&["sqlite3"]).save_file().await else{return Ok(false)};
+ export_module_to(&super::connect(&app)?,&module_id,include_evaluation,file.path())?;Ok(true)
+}
+fn ids(root:&serde_json::Value)->R<HashSet<String>>{
+ let mut all=HashSet::new();
+ for m in root["modules"].as_array().ok_or("Módulos inválidos.")?{
+  for v in std::iter::once(m).chain(m["units"].as_array().ok_or("Unidades inválidas.")?.iter()){
+   let id=v["id"].as_str().filter(|x|!x.is_empty()&&x.len()<=128).ok_or("Identificador inválido.")?;
+   if !all.insert(id.to_owned()){return Err("Identificadores duplicados.".into())}
+  }
+ }
+ Ok(all)
+}
+fn merge(c:&mut Connection,stage:&Stage,dir:&Path,expected:Option<&str>)->R<(String,PathBuf)>{
+ let s=source(&stage.path)?;let src=s.unchecked_transaction().map_err(err)?;
+ let preview=transfer(&src,None,true)?;
+ if preview.payload!=stage.preview.payload||preview.assets!=stage.preview.assets||preview.asset_bytes!=stage.preview.asset_bytes{return Err("La copia inspeccionada ha cambiado.".into())}
+ let incoming:serde_json::Value=serde_json::from_str(preview.payload.as_deref().ok_or("Falta biblioteca.")?).map_err(err)?;
+ if preview.orphan_assets>0{return Err("La copia contiene originales huérfanos. Exporta un módulo portable o usa restauración completa.".into())}
+ let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+ let current=super::load(&tx)?;
+ if current.as_deref()!=expected{return Err("La biblioteca activa ha cambiado.".into())}
+ let mut root=match current{Some(raw)=>serde_json::from_str::<serde_json::Value>(&raw).map_err(err)?,None=>serde_json::json!({"version":1,"modules":[]})};
+ let old=ids(&root)?;let new=ids(&incoming)?;
+ if !old.is_disjoint(&new){return Err("Ya existe un módulo o unidad con el mismo identificador. No se sobrescribe ni se mezclan versiones; usa una restauración completa si deseas sustituir la biblioteca.".into())}
+ for m in incoming["modules"].as_array().ok_or("Módulos inválidos.")?{
+  let id=m["id"].as_str().ok_or("Identificador inválido.")?;
+  let count:i64=tx.query_row("SELECT count(*) FROM assets WHERE module_id=?1",[id],|r|r.get(0)).map_err(err)?;
+  if count>0{return Err("Existen originales previos con el mismo identificador; se cancela la incorporación.".into())}
+  root["modules"].as_array_mut().ok_or("Módulos inválidos.")?.push(m.clone());
+ }
+ let first=&incoming["modules"][0];root["mid"]=first["id"].clone();root["uid"]=first["units"][0]["id"].clone();
+ let payload=root.to_string();validate(&payload)?;
+ let (safety,_)=snapshot(&tx,dir,"FP360_antes_de_incorporar-",false)?;let saved=safety.keep().map_err(err)?;
+ // Remap only the local SQLite primary key. Module/unit/version identifiers
+ // and the asset metadata/hash/order remain unchanged.
+ let mut st=src.prepare("SELECT module_id,role,slot,name,version,sha256,size,active,data,created_at FROM assets ORDER BY id").map_err(err)?;
+ let mut rows=st.query([]).map_err(err)?;
+ while let Some(r)=rows.next().map_err(err)?{
+  tx.execute("INSERT INTO assets(module_id,role,slot,name,version,sha256,size,active,data,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![r.get::<_,String>(0).map_err(err)?,r.get::<_,String>(1).map_err(err)?,r.get::<_,String>(2).map_err(err)?,r.get::<_,String>(3).map_err(err)?,r.get::<_,i64>(4).map_err(err)?,r.get::<_,String>(5).map_err(err)?,r.get::<_,i64>(6).map_err(err)?,r.get::<_,i64>(7).map_err(err)?,r.get::<_,Vec<u8>>(8).map_err(err)?,r.get::<_,String>(9).map_err(err)?]).map_err(err)?;
+ }
+ super::store(&tx,&payload)?;transfer(&tx,None,true)?;tx.commit().map_err(err)?;
+ Ok((payload,saved))
+}
+#[derive(Serialize)]#[serde(rename_all="camelCase")]
+pub struct MergeResult{payload:String,previous:String}
+#[tauri::command]
+pub fn apply_merge(app:tauri::AppHandle,state:tauri::State<'_,RestoreState>,token:String,expected:Option<String>)->R<MergeResult>{
+ let mut guard=state.0.lock().map_err(err)?;let staged=guard.take().ok_or("Inspecciona primero una copia.")?;
+ if staged.preview.token!=token{return Err("Inspección caducada.".into())}
+ let dir=app.path().app_data_dir().map_err(err)?;let mut c=super::connect(&app)?;
+ let (payload,previous)=merge(&mut c,&staged,&dir.join("recovery"),expected.as_deref())?;
+ Ok(MergeResult{payload,previous:previous.to_string_lossy().into_owned()})
+}
 #[cfg(test)]
 mod tests{
  use super::*;
