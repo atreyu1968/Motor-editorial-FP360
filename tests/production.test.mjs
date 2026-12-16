@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import {createBatch} from '../editorial/visual.mjs';
-import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction,parseAuditRules,formatAuditRules,inspectModuleProduction,moduleProductionStamp,buildModuleZip,nextModuleAction} from '../editorial/production.mjs';
+import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction,parseAuditRules,formatAuditRules,inspectModuleProduction,moduleProductionStamp,buildModuleZip,nextModuleAction,planModuleProduction} from '../editorial/production.mjs';
 const mk=()=>{
  const m={id:'m',module:'M',sources:'Fuente contrastada',approved:true,identity:'existing',assetInventory:'Activos v1'};
  const doc=type=>({module:'M',unit:'U',type,title:type,criteria:[{id:'a',text:'CE literal'}],sections:[{criteria:['a'],blocks:[]}]});
@@ -159,4 +159,34 @@ test('Itinerario de módulo: recupera lotes compatibles y detecta contexto modif
  r=await inspectProduction(m,u,validate);u.production.contextReview=r.base;
  step=nextModuleAction(m,await inspectModuleProduction(m,validate));
  assert.equal(step.kind,'stale-batch');
+});
+
+
+test('Plan de producción: reutilización, cantidades y estimación no mutante',async()=>{
+ const {m,u}=mk();m.units=[u];u.selected.push('portfolio','test','grade');
+ u.activityCount=100;u.questionCount=300;u.slideCount=14;u.infoCount=9;
+ delete u.production.choices.manual;
+ const reports=await inspectModuleProduction(m,validate),before=JSON.stringify(m);
+ const p=planModuleProduction(m,reports,20),tasks=p.units[0].tasks;
+ assert.equal(tasks.find(t=>t.id==='manual').mode,'reuse');
+ assert.equal(tasks.find(t=>t.id==='presentation').target,14);
+ assert.equal(tasks.find(t=>t.id==='portfolio').requests,5);
+ assert.equal(tasks.find(t=>t.id==='exam').requests,15);
+ assert.equal(tasks.find(t=>t.id==='grade').mode,'local');
+ assert.equal(p.totals.estimatedRequests,20);
+ assert.equal(JSON.stringify(m),before);
+ assert.throws(()=>planModuleProduction(m,reports,0),/lote/);
+ assert.equal(planModuleProduction(m,reports,10).totals.estimatedRequests,40);
+});
+test('Plan de producción: respeta la sesión de lotes y avisa si queda obsoleta',async()=>{
+ const {m,u}=mk();m.units=[u];u.selected=['portfolio'];u.production=normalizeProduction(undefined);
+ u.curriculum={module:m.module,source:m.sources,outcomes:[{id:'RA1',text:'RA literal',criteria:[{id:'a',text:'CE literal'}]}]};
+ u.ra='RA1 · RA literal';u.ce='a · CE literal';u.scenario='Caso ficticio';
+ u.activityCount=12;
+ u.batch=createBatch(m,u,'portfolio',{count:12,minimum:1},3,'plan-batch','Portafolio','Resuelve.');
+ let p=planModuleProduction(m,await inspectModuleProduction(m,validate),20);
+ assert.equal(p.totals.estimatedRequests,4);
+ u.contents='Cambio de contexto';
+ p=planModuleProduction(m,await inspectModuleProduction(m,validate),20);
+ assert.equal(p.totals.unestimated,1);assert.equal(p.units[0].tasks[0].requests,null);
 });
