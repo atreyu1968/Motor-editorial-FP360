@@ -127,6 +127,38 @@ try{
   await catPage.screenshot({path:path.join(out,'ediciones-academicas.png'),fullPage:true});
   await catPage.reload();await catPage.waitForFunction(()=>M().edition.academicYear==='2027/2028');
   checks.push('Ediciones académicas: clonación independiente, currículo conservado, filtro por año y persistencia');
+  // A deliberately fictitious second family, never represented as official.
+  await catPage.locator('#workspaceNav button[data-view="module"]').click();
+  await catPage.getByText('Importar currículos y gestionar catálogos',{exact:true}).click();
+  const custom={schema:'fp360.curriculum.family.v1',id:'fixture-other-family-v1',family:'Familia ficticia de auditoría',revision:'Ficticia 1',territory:'Canarias',regional:'Fuente ficticia',cycles:[{id:'fixture-cycle',title:'Ciclo ficticio',modules:[{code:'0001',title:'Módulo ficticio',source:'Fuente ficticia',year:'1.º',hoursAnnual:96,outcomes:[{id:'RA1',text:'RA ficticio',criteria:[{id:'RA1.a',text:'CE ficticio'}]}],contents:['Contenido ficticio']}]}]};
+  await catPage.locator('#catalogueFile').setInputFiles({name:'familia-ficticia.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(custom))});
+  await catPage.waitForFunction(()=>document.getElementById('catalogueInput').value.includes('fixture-other-family-v1'));
+  const acceptCatalogue=d=>d.accept();catPage.on('dialog',acceptCatalogue);
+  try{
+   await catPage.locator('#catalogueImport').click();
+   await catPage.waitForFunction(()=>document.getElementById('adgFamily').value==='fixture-other-family-v1');
+   await catPage.reload();
+   await catPage.locator('#workspaceNav button[data-view="module"]').click();
+   assert.equal(await catPage.locator('#adgFamily').inputValue(),custom.id);
+   await catPage.locator('#adgCycle').selectOption('fixture-cycle');
+   await catPage.locator('#adgModule').selectOption('0001');
+   await catPage.locator('#adgCreate').click();
+   await catPage.locator('#unit').fill('Unidad ficticia importada');await catPage.locator('#unit').dispatchEvent('change');
+   await catPage.locator('[data-ce="RA1.a"]').check();
+   await catPage.locator('#adgApplyCE').click();
+   assert.equal(await catPage.evaluate(()=>M().catalogue.catalogId),custom.id);
+   assert.equal(await catPage.evaluate(()=>U().curriculum.outcomes[0].criteria[0].text),'CE ficticio');
+   assert.match(await catPage.evaluate(()=>M().sources),/importación docente/);
+   await catPage.reload();
+   await catPage.waitForFunction(()=>M().catalogue?.catalogId==='fixture-other-family-v1');
+   assert.equal(await catPage.evaluate(()=>M().catalogue.record.outcomes[0].criteria[0].text),'CE ficticio');
+   await catPage.locator('#workspaceNav button[data-view="module"]').click();
+   assert.equal(await catPage.locator('#adgFamily').inputValue(),custom.id);
+   assert.equal(await catPage.locator('#adgFamily option[value="adg"]').count(),1);
+   await catPage.screenshot({path:path.join(out,'catalogos-profesionales.png'),fullPage:true});
+  }finally{catPage.off('dialog',acceptCatalogue);}
+  checks.push('Importación de otra familia, predeterminado persistente, selección CE y copia curricular en proyecto');
+
 
   checks.push('Catálogo ADG: cuatro ciclos, 68 entradas, selección literal 0441, filtro de curso, cobertura y persistencia sin aprobación');
  }finally{await catPage.close();}
