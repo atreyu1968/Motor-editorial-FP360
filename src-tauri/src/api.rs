@@ -38,10 +38,11 @@ fn extract(provider:&str,v:&Value)->R<Value>{
  Ok(json!({"text":content,"inputTokens":input,"outputTokens":output,"totalTokens":total}))
 }
 #[tauri::command]
-pub async fn api_generate(provider:String,model:String,prompt:String,api_key:String,max_tokens:u32)->R<Value>{
+pub async fn api_generate(app:tauri::AppHandle,provider:String,model:String,prompt:String,api_key:String,max_tokens:u32)->R<Value>{
  let (url,body)=request_spec(&provider,&model,&prompt,max_tokens)?;
+ let api_key=super::credentials::resolve(&app,&provider,&model,api_key)?;
  if api_key.is_empty()||api_key.len()>4096||!api_key.bytes().all(|b|b.is_ascii_graphic()){return Err("Clave API no válida.".into())}
- // No redirections, custom endpoints, automatic retries, key storage or logging.
+ // No redirections, custom endpoints, automatic retries or logging; saved credentials resolve only in Rust.
  let client=reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
   .connect_timeout(Duration::from_secs(15)).timeout(Duration::from_secs(150)).build().map_err(|_|"No se pudo preparar la conexión HTTPS.")?;
  let req=client.post(url).json(&body);
