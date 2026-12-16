@@ -554,7 +554,7 @@ export async function draftModuleReports(m,validateEditorial){
  if(reports.some(x=>!x.report.complete||x.report.audit.errors))throw Error('Hay errores o materiales incompletos; no se puede componer el borrador.');
  return reports;
 }
-export async function buildAutomaticDraftZip(m,validateEditorial,generate){
+export async function buildAutomaticDraftZip(m,validateEditorial,generate,record=m.catalogue?.record||null){
  const reports=await draftModuleReports(m,validateEditorial),zip=new JSZip(),packages=[];
  let size=0;
  for(const audience of ['alumnado','profesorado']){
@@ -565,6 +565,7 @@ export async function buildAutomaticDraftZip(m,validateEditorial,generate){
   zip.file(name,pack.bytes,{compression:'STORE'});packages.push({name,audience,bytes:pack.bytes.byteLength,sha256:Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',pack.bytes)),b=>b.toString(16).padStart(2,'0')).join('')});
  }
  zip.file('LEEME.txt','BORRADOR AUTOMÁTICO — SOLO PROFESORADO. No distribuir. Los paquetes internos requieren revisión docente visual, curricular y didáctica; no se han marcado como aprobados en la biblioteca. Contiene maestros reservados. No incluye alumnos ni calificaciones.\n');
+ if(m.programming){const program=await inspectProgramming(m,record,validateEditorial);zip.file('PROGRAMACION_BORRADOR.html',programmingHtml({...program,approved:false}));zip.file('AUDITORIA_PROGRAMACION_RESERVADO.json',JSON.stringify({...program,approved:false},null,2));}
  zip.file('AUDITORIA.json',JSON.stringify({schema:'fp360.automatic.draft.v1',reviewed:false,packages,units:reports.map(x=>({id:x.id,unit:x.unit,errors:x.report.audit.errors,warnings:x.report.audit.warnings,findings:x.report.audit.findings}))},null,2));
  const bytes=await zip.generateAsync({type:'arraybuffer',compression:'STORE'});
  if(bytes.byteLength>48*1024*1024)throw Error('ZIP conjunto superior a 48 MiB.');
@@ -664,6 +665,7 @@ export function forkModuleEdition(source,options,newId){
  }
  const plan=options.plan&&m.gradeBook?.plan?{...m.gradeBook.plan,students:[]}:null;
  m.gradeBook={plan,records:[]};if(plan)validatePlanForModule(plan,m);
+ if(m.programming){m.programming=normalizeProgramming(m.programming);for(const field of ['group','sessions','feoe','lawDate'])delete m.programming.facts[field];m.programming.review='';m.programming.narrativeBasis='';}
  m.apiLedger={limit:0,budget:0,rates:[],entries:[]};
  return m;
 }
@@ -850,7 +852,8 @@ export async function programmingPrompt(m,record){
  for(const u of m.units)confirmedCurriculum(m,u);
  if(!ctx.evaluation)throw Error('Define el plan de evaluación antes de redactar.');
  validatePlanForModule(m.gradeBook.plan,m);
- const prompt='Redacta exclusivamente los seis apartados narrativos de una programación didáctica de FP. Usa SOLO los hechos confirmados, las fuentes declaradas y los datos estructurados adjuntos. No inventes normativa, artículos, horarios, recursos, competencias, RA/CE, porcentajes, FEOE ni actividades. No cambies los instrumentos o reglas de calificación. Si falta un dato, indica PENDIENTE DE CONFIRMACIÓN. No reproduzcas datos personales. Devuelve únicamente JSON con esquema fp360.programming.narrative.v1 y sections con exactamente estas claves: '+JSON.stringify(Object.fromEntries(programmingAiFields.map(([id,label])=>[id,label])))+'. Cada valor es texto en castellano.\nCONTEXTO:\n'+JSON.stringify(ctx);
+ const safeContext=structuredClone(ctx);delete safeContext.facts.teacher;
+ const prompt='Redacta exclusivamente los seis apartados narrativos de una programación didáctica de FP. Usa SOLO los hechos confirmados, las fuentes declaradas y los datos estructurados adjuntos. No inventes normativa, artículos, horarios, recursos, competencias, RA/CE, porcentajes, FEOE ni actividades. No cambies los instrumentos o reglas de calificación. Si falta un dato, indica PENDIENTE DE CONFIRMACIÓN. No reproduzcas datos personales. Devuelve únicamente JSON con esquema fp360.programming.narrative.v1 y sections con exactamente estas claves: '+JSON.stringify(Object.fromEntries(programmingAiFields.map(([id,label])=>[id,label])))+'. Cada valor es texto en castellano.\nCONTEXTO:\n'+JSON.stringify(safeContext);
  return {basis,prompt};
 }
 export function acceptProgrammingNarrative(raw,previous,basis,provenance){
@@ -873,10 +876,10 @@ export async function inspectProgramming(m,record,validateEditorial){
   if(c.issues.length)errors.push(...c.issues.map(x=>x.unit+': '+x.reason+(x.criterion?' ('+x.criterion+')':'')));
   if(c.unassigned&&!c.partial)errors.push(c.unassigned+' CE del currículo sin asignar a unidades.');
   if(c.unassigned&&c.partial)warnings.push(c.unassigned+' CE de optativa parcial sin asignar: contrasta la distribución autorizada.');
-  if(c.hoursAnnual!==null&&Number(p.facts.hours)!==c.hoursAnnual)errors.push('Horas declaradas distintas de las horas del catálogo.');
+  if(c.hoursAnnual!=null&&Number(p.facts.hours)!==c.hoursAnnual)errors.push('Horas declaradas distintas de las horas del catálogo.');
  }
  const hours=Number(p.facts.hours),unitHours=m.units.reduce((n,u)=>n+Number(u.hours),0);
- if(!Number.isFinite(hours)||hours<=0||m.units.some(u=>!Number.isFinite(Number(u.hours))||Number(u.hours)<=0)||hours!==unitHours)errors.push('La suma de horas de las unidades no coincide con la duración declarada.');
+ if(!Number.isFinite(hours)||hours<=0||m.units.some(u=>!Number.isFinite(Number(u.hours))||Number(u.hours)<=0)||Math.abs(hours-unitHours)>1e-7)errors.push('La suma de horas de las unidades no coincide con la duración declarada.');
  if(new Set(m.units.map(u=>String(u.unit).trim())).size!==m.units.length)errors.push('Títulos de unidad duplicados.');
  if(!ctx.evaluation)errors.push('Plan de evaluación del módulo pendiente.');
  else try{
@@ -886,7 +889,7 @@ export async function inspectProgramming(m,record,validateEditorial){
    const q=planCE.get(c.id);if(!q||q.ra!==r.id||q.raText!==r.text||q.text!==c.text)errors.push(u.unit+': CE no alineado con plan '+c.id);
    else for(const [resource,kind] of [['portfolio','portfolio'],['test','exam']])if(u.selected.includes(resource)&&!q.slots.some(s=>s.unit===u.unit&&s.kind===kind))errors.push(u.unit+': instrumento seleccionado sin ponderación para '+c.id+' ('+kind+')');
   }
-  for(const q of planCE.values())for(const s of q.slots){const u=m.units.find(x=>x.unit===s.unit);if(!u?.selected.includes(s.kind==='exam'?'test':'portfolio'))errors.push('Instrumento del plan no seleccionado: '+s.unit+' / '+q.id);}
+  for(const q of planCE.values())for(const s of q.slots){const u=m.units.find(x=>String(x.unit).trim()===s.unit);if(!u?.selected.includes(s.kind==='exam'?'test':'portfolio'))errors.push('Instrumento del plan no seleccionado: '+s.unit+' / '+q.id);if(!u?.curriculum?.outcomes.some(r=>r.id===q.ra&&r.text===q.raText&&r.criteria.some(c=>c.id===q.id&&c.text===q.text)))errors.push('CE del plan no confirmado en la unidad: '+s.unit+' / '+q.id);}
  }catch(e){errors.push('Plan de evaluación: '+e.message);}
  if(programmingAiFields.some(([id])=>!p.narrative[id]))errors.push('Apartados narrativos incompletos.');
  if(Object.values(p.narrative).some(x=>/PENDIENTE DE CONFIRMACI[ÓO]N/i.test(x)))errors.push('La narrativa contiene datos pendientes de confirmación.');
@@ -896,13 +899,15 @@ export async function inspectProgramming(m,record,validateEditorial){
   const r=await inspectProduction(m,u,validateEditorial);
   if(!u.selected.includes('plan'))errors.push(u.unit+': selecciona la ficha de diseño de unidad.');
   const wanted=r.tasks.filter(t=>['unit_plan','portfolio','exam'].includes(t.id));
-  for(const t of wanted){if(!t.record)errors.push(u.unit+': falta maestro seleccionado compatible de '+t.title);else if(!t.approved)errors.push(u.unit+': revisión docente pendiente de '+t.title);}
-  if(r.audit.errors)errors.push(u.unit+': auditoría de coherencia con errores.');
-  units.push({id:u.id,title:u.unit,hours:u.hours,curriculum:u.curriculum,contents:u.contents,scenario:u.scenario,design:wanted.find(t=>t.id==='unit_plan')?.record?.doc||null,instruments:wanted.filter(t=>t.id!=='unit_plan').map(t=>({type:t.id,version:t.record?.id||'',title:t.record?.doc.title||'',approved:t.approved,stamp:t.stamp,policy:t.id==='exam'?t.record?.doc.policy||null:null,criteria:t.id==='exam'?t.record?.doc.criteria||[]:t.record?.doc.outcomes||[],items:t.id==='exam'?t.record?.doc.questions?.length??0:t.record?.doc.activities?.length??0}))});
+  for(const t of r.tasks){if(!t.record)errors.push(u.unit+': falta maestro seleccionado compatible de '+t.title);else if(!t.approved)errors.push(u.unit+': revisión docente pendiente de '+t.title);}
+  if(!r.contextApproved)errors.push(u.unit+': contexto pendiente de revisión.');
+  if(!r.identityReady)errors.push(u.unit+': identidad y originales pendientes de revisión.');
+  for(const finding of r.audit.findings){const text=u.unit+' / '+(finding.task||'contexto')+': '+finding.detail;if(finding.severity==='error'||finding.severity==='pending')errors.push(text);else warnings.push(text);}
+  units.push({id:u.id,title:u.unit,hours:u.hours,curriculum:u.curriculum,contents:u.contents,scenario:u.scenario,materials:r.tasks.map(t=>({id:t.id,title:t.title,version:t.record?.id||'',stamp:t.stamp,approved:t.approved})),design:wanted.find(t=>t.id==='unit_plan')?.record?.doc||null,instruments:wanted.filter(t=>t.id!=='unit_plan').map(t=>({type:t.id,version:t.record?.id||'',title:t.record?.doc.title||'',approved:t.approved,stamp:t.stamp,policy:t.id==='exam'?t.record?.doc.policy||null:null,criteria:t.id==='exam'?t.record?.doc.criteria||[]:t.record?.doc.outcomes||[],items:t.id==='exam'?t.record?.doc.questions?.length??0:t.record?.doc.activities?.length??0}))});
  }
- const stamp=await hash([ctx,p.narrative,p.narrativeBasis,units,errors]);
  warnings.push('La revisión estructural no certifica la vigencia legal ni la calidad pedagógica. Contraste docente e institucional obligatorio.');
- return {schema:'fp360.programming.report.v1',context:ctx,narrative:p.narrative,units,errors:[...new Set(errors)],warnings,stamp,approved:!errors.length&&p.review===stamp};
+ const stamp=await hash([ctx,p.narrative,p.narrativeBasis,units,errors,warnings]);
+ return {schema:'fp360.programming.report.v1',context:ctx,narrative:p.narrative,units,errors:[...new Set(errors)],warnings:[...new Set(warnings)],stamp,approved:!errors.length&&p.review===stamp};
 }
 export function programmingHtml(report){
  const e=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -911,7 +916,10 @@ export function programmingHtml(report){
  const table=(headers,rows)=>'<table><thead><tr>'+headers.map(x=>'<th>'+e(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+e(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
  const section=(title,body)=>'<h2>'+e(title)+'</h2>'+body,sub=(t,v)=>'<h3>'+e(t)+'</h3>'+para(v);
  const design=d=>d?d.sections.map(s=>'<h4>'+e(s.title)+'</h4>'+s.blocks.map(b=>b.kind==='paragraph'?para(b.text):b.kind==='list'?'<ul>'+b.items.map(i=>'<li>'+e(i)+'</li>').join('')+'</ul>':b.kind==='callout'?sub(b.title,b.text):b.kind==='table'?table(b.headers,b.rows):para('Recurso gráfico: '+(b.asset||''))).join('')).join(''):para('Diseño pendiente');
- const grading=c.evaluation?para('Reglas del plan: '+JSON.stringify(c.evaluation.rules))+table(['RA','Peso RA (%)','CE','Peso en RA (%)','Unidad / instrumento / peso (%)'],c.evaluation.outcomes.flatMap(r=>r.criteria.map(q=>[r.id,r.weight,q.id,q.weight,q.slots.map(s=>s.unit+' / '+s.kind+' / '+s.weight).join('; ')]))):para('');
+ const pct=x=>Number(x.toFixed(6)).toString();
+ const instrument=k=>k==='exam'?'Prueba objetiva':'Portafolio';
+ const rules=c.evaluation?.rules;
+ const grading=rules?table(['Regla de calificación','Valor'],[['Mínimo del módulo (%)',rules.moduleMin],['Mínimo por RA (%)',rules.raMin],['Mínimo por CE (%)',rules.ceMin],['Porcentaje de CE exigido (%)',rules.requiredCEPercent],['Exige todos los RA superados',rules.requireAllRA?'Sí':'No'],['Recuperación',rules.recovery==='best'?'Mejor resultado':'Último resultado']])+table(['RA','Peso RA (%)','CE','Peso en RA (%)','Peso en módulo (%)','Unidad / instrumento / peso en CE (%)'],c.evaluation.outcomes.flatMap(r=>r.criteria.map(q=>[r.id,pct(r.weight),q.id,pct(q.weight),pct(r.weight*q.weight/100),q.slots.map(s=>s.unit+' / '+instrument(s.kind)+' / '+pct(s.weight)).join('; ')]))):para('');
  return '<!doctype html><html lang="es"><meta charset="utf-8"><title>Programación didáctica</title><style>body{font:11pt/1.5 system-ui,sans-serif;max-width:900px;margin:36px auto;padding:24px;color:#18364c}h1,h2,h3{break-after:avoid}h2{border-bottom:2px solid #007f83;margin-top:2em}table{width:100%;border-collapse:collapse;table-layout:fixed;margin:1em 0}td,th{border:1px solid #bacbd4;padding:8px;overflow-wrap:anywhere;vertical-align:top}th{background:#e8f1f3}tr{break-inside:avoid}@media print{body{margin:0;padding:0;max-width:none}@page{margin:20mm}}</style><body><h1>Programación didáctica · '+e(c.module)+'</h1>'+para(c.code+' · '+c.cycle+' · '+c.edition+' · '+f.centre+' · '+f.teacher)+para(report.approved?'Revisión docente registrada (no equivale a aprobación institucional).':'BORRADOR — pendiente de revisión docente')+
  section('1. Justificación teórica',sub('1.1 Marco normativo',f.law)+'<p>Contraste: '+e(f.lawDate)+'</p>'+sub('1.2 Principios básicos',n.principles))+
  section('2. Contextualización en el entorno de aprendizaje',sub('2.1 Características del centro',f.studies)+sub('Proyecto educativo',f.project)+sub('2.2 Características del alumnado',f.group)+sub('2.3 Influencia del entorno',f.environment)+para(n.context))+
