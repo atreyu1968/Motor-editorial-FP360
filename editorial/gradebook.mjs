@@ -11,7 +11,7 @@ const round=v=>Math.round(v*100)/100;
 function weights(a){for(const x of a)num(x.weight,.01,100);if(Math.abs(a.reduce((s,x)=>s+x.weight,0)-100)>1e-7)fail('Las ponderaciones de cada nivel deben sumar 100')}
 export function validatePlan(p){
  obj(p,['schema','module','students','rules','outcomes']);if(p.schema!=='fp360.grade.plan.v1')fail('Esquema no admitido');str(p.module,250);
- const students=new Set();for(const s of list(p.students,1,500)){obj(s,['code','group']);code(s.code);str(s.group,100);if(students.has(s.code))fail('Código repetido');students.add(s.code)}
+ const students=new Set();for(const s of list(p.students,0,500)){obj(s,['code','group',...(Object.hasOwn(s||{},'name')?['name']:[])]);code(s.code);str(s.group,100);if(Object.hasOwn(s,'name'))str(s.name,200);if(students.has(s.code))fail('Código repetido');students.add(s.code)}
  const r=p.rules;obj(r,['moduleMin','raMin','ceMin','requiredCEPercent','requireAllRA','recovery']);
  for(const k of ['moduleMin','raMin','ceMin','requiredCEPercent'])num(r[k],0,100);
  if(typeof r.requireAllRA!=='boolean'||!['best','latest'].includes(r.recovery))fail('Recuperación inválida');
@@ -106,4 +106,29 @@ export function exportCsv(book){
  const fmt=n=>n===null?'':round(n).toFixed(2).replace('.',',');
  for(const s of book.plan.students){const g=evaluate(book,s.code);for(const r of g.outcomes)for(const c of r.criteria)rows.push([g.group,g.student,r.id,c.id,fmt(c.percent),fmt(r.percent),fmt(g.percent),g.passedCE,g.totalCE,g.passed===null?'PENDIENTE':g.passed?'PROPUESTA SUPERADO':'PROPUESTA NO SUPERADO',c.slots.map(v=>v.selected?.record||'PENDIENTE').join(' | '),c.slots.map(v=>!v.selected?'PENDIENTE':v.selected.verification==='recalculated'?'CONTRASTADA':'SOLO INFORME').join(' | ')])}
  return '\uFEFF'+rows.map(r=>r.map(csvCell).join(';')).join('\r\n');
+}
+
+
+// Local roster, identified by stable codes. Preserve records and other students.
+export function parseRoster(text){
+ if(typeof text!=='string'||text.length>250000)fail('Listado demasiado grande');
+ const students=[],seen=new Set();
+ for(const [i,line] of text.replace(/^\uFEFF/,'').split(/\r?\n/).entries()){
+  if(!line.trim())continue;
+  const cells=line.split(';').map(x=>x.trim());
+  if(i===0&&/^(c[oó]digo|cial|code)$/i.test(cells[0])&&/^grupo$/i.test(cells[1]||''))continue;
+  if(cells.length<2||cells.length>3)fail('Línea '+(i+1)+': código;grupo;nombre opcional');
+  const [c,g,n]=cells;code(c);str(g,100);if(n)str(n,200);
+  if(seen.has(c))fail('Código repetido: '+c);seen.add(c);
+  students.push({code:c,group:g,...(n?{name:n}:{})});
+ }
+ if(!students.length||students.length>500)fail('Introduce entre 1 y 500 alumnos');
+ return students;
+}
+export function mergeRoster(book,students){
+ normalizeBook(book);if(!book.plan)fail('Confirma primero el plan de evaluación');
+ const map=new Map(book.plan.students.map(s=>[s.code,s]));
+ for(const s of students)map.set(s.code,{...map.get(s.code),...s});
+ const plan=validatePlan({...book.plan,students:[...map.values()]});
+ return normalizeBook({...book,plan});
 }
