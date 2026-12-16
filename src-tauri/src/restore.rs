@@ -210,6 +210,33 @@ pub fn apply_merge(app:tauri::AppHandle,state:tauri::State<'_,RestoreState>,toke
  let (payload,previous)=merge(&mut c,&staged,&dir.join("recovery"),expected.as_deref())?;
  Ok(MergeResult{payload,previous:previous.to_string_lossy().into_owned()})
 }
+// Append a new academic edition in a transaction. No existing module is updated.
+fn fork_edition(c:&mut Connection,source_id:&str,module:&serde_json::Value,copy_assets:bool,expected:&str)->R<String>{
+ let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+ if super::load(&tx)?.as_deref()!=Some(expected){return Err("La biblioteca ha cambiado.".into())}
+ let mut root:serde_json::Value=serde_json::from_str(expected).map_err(err)?;
+ let source=root["modules"].as_array().and_then(|a|a.iter().find(|m|m["id"].as_str()==Some(source_id))).ok_or("Edición de origen no encontrada.")?;
+ let id=module["id"].as_str().ok_or("Identificador de edición inválido.")?;
+ if module["edition"]["parent"].as_str()!=Some(source_id)||module["code"]!=source["code"]||module["cycle"]!=source["cycle"]||module["module"]!=source["module"]{return Err("Edición de origen incompatible.".into())}
+ if !module["gradeBook"]["records"].as_array().is_some_and(|a|a.is_empty())||
+    !(module["gradeBook"]["plan"].is_null()||module["gradeBook"]["plan"]["students"].as_array().is_some_and(|a|a.is_empty()))||
+    !module["apiLedger"]["entries"].as_array().is_some_and(|a|a.is_empty()){return Err("Una edición nueva no puede heredar registros personales o consumo.".into())}
+ if !module["units"].as_array().is_some_and(|a|!a.is_empty()&&a.iter().all(|u|u["batch"].is_null()&&u["production"]["reviews"].as_object().is_some_and(|r|r.is_empty())&&u["production"]["contextReview"]=="")){return Err("La edición contiene aprobaciones o lotes heredados.".into())}
+ let incoming=serde_json::json!({"modules":[module]});
+ if !ids(&root)?.is_disjoint(&ids(&incoming)?){return Err("Identificadores de edición repetidos.".into())}
+ let count:i64=tx.query_row("SELECT count(*) FROM assets WHERE module_id=?1",[id],|r|r.get(0)).map_err(err)?;
+ if count>0{return Err("Hay originales con el identificador de destino.".into())}
+ if copy_assets{
+  tx.execute("INSERT INTO assets(module_id,role,slot,name,version,sha256,size,active,data,created_at) SELECT ?1,role,slot,name,version,sha256,size,active,data,created_at FROM assets WHERE module_id=?2 ORDER BY id",params![id,source_id]).map_err(err)?;
+ }
+ root["modules"].as_array_mut().ok_or("Biblioteca inválida.")?.push(module.clone());
+ root["mid"]=module["id"].clone();root["uid"]=module["units"][0]["id"].clone();
+ let payload=root.to_string();super::store(&tx,&payload)?;transfer(&tx,None,true)?;tx.commit().map_err(err)?;Ok(payload)
+}
+#[tauri::command]
+pub fn create_edition(app:tauri::AppHandle,source_id:String,module:serde_json::Value,copy_assets:bool,expected:String)->R<String>{
+ fork_edition(&mut super::connect(&app)?,&source_id,&module,copy_assets,&expected)
+}
 #[cfg(test)]
 mod tests{
  use super::*;
