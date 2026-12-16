@@ -853,7 +853,7 @@ export async function programmingPrompt(m,record){
  for(const u of m.units)confirmedCurriculum(m,u);
  if(!ctx.evaluation)throw Error('Define el plan de evaluación antes de redactar.');
  validatePlanForModule(m.gradeBook.plan,m);
- const safeContext=structuredClone(ctx);delete safeContext.facts.teacher;
+ const safeContext=structuredClone(ctx);delete safeContext.facts.teacher;if(safeContext.legal)safeContext.legal.sources=safeContext.legal.sources.map(({url,title,digest})=>({url,title,digest}));
  const prompt='Redacta exclusivamente los seis apartados narrativos de una programación didáctica de FP. Usa SOLO los hechos confirmados, las fuentes declaradas y los datos estructurados adjuntos. No inventes normativa, artículos, horarios, recursos, competencias, RA/CE, porcentajes, FEOE ni actividades. No cambies los instrumentos o reglas de calificación. Si falta un dato, indica PENDIENTE DE CONFIRMACIÓN. No reproduzcas datos personales. Devuelve únicamente JSON con esquema fp360.programming.narrative.v1 y sections con exactamente estas claves: '+JSON.stringify(Object.fromEntries(programmingAiFields.map(([id,label])=>[id,label])))+'. Cada valor es texto en castellano.\nCONTEXTO:\n'+JSON.stringify(safeContext);
  return {basis,prompt};
 }
