@@ -1267,7 +1267,7 @@ async function runModuleControl(seq){
  }
 }
 function renderModulePlan(plan,current){
- const t=plan.totals,root=$('modulePlanRows');root.replaceChildren();
+ const t=plan.totals,root=$('modulePlanRows');root.replaceChildren();$('modulePlanBatch').dataset.applied=String(plan.batchSize);
  $('modulePlanSummary').textContent=t.tasks+' tareas · '+t.reviewed+' revisadas · '+t.reuse+' reutilizables · '+t.review+' por revisar · '+t.generate+' sin maestro · '+t.local+' locales. Peticiones iniciales estimadas: '+t.estimatedRequests+(t.unestimated?' + '+t.unestimated+' sin estimar':'')+'.';
  for(const u of plan.units){
   const block=makeEl('details');block.dataset.planUnit=u.id;
@@ -1430,7 +1430,7 @@ function mountWorkspace(){
  itinerary.append(moduleNextLabel,moduleNext);
  const planPanel=makeEl('details');planPanel.append(makeEl('summary','','Plan de producción y previsión de peticiones'));
  const planLabel=makeEl('label','','Tamaño de lote para la estimación (1–30)');planLabel.htmlFor='modulePlanBatch';
- const planBatch=makeEl('input');planBatch.id='modulePlanBatch';planBatch.type='number';planBatch.min=1;planBatch.max=30;planBatch.step=1;planBatch.value=20;planBatch.onchange=()=>{if(!Number.isInteger(Number(planBatch.value))||Number(planBatch.value)<1||Number(planBatch.value)>30)planBatch.value=20;refreshModuleControl();};
+ const planBatch=makeEl('input');planBatch.id='modulePlanBatch';planBatch.type='number';planBatch.min=1;planBatch.max=30;planBatch.step=1;planBatch.value=20;planBatch.onchange=()=>{if(!Number.isInteger(Number(planBatch.value))||Number(planBatch.value)<1||Number(planBatch.value)>30)planBatch.value=20;if(planBatch.dataset.applied!==planBatch.value){planBatch.dataset.applied=planBatch.value;refreshModuleControl();}};
  const planSummary=makeEl('p','muted');planSummary.id='modulePlanSummary';planSummary.setAttribute('aria-live','polite');
  const planRows=makeEl('div');planRows.id='modulePlanRows';
  const planExport=makeEl('button','secondary','Exportar previsión reservada');planExport.id='modulePlanExport';planExport.disabled=true;
