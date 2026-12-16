@@ -157,6 +157,35 @@ try{
  await page.waitForFunction(()=>document.getElementById('coherenceStatus').textContent.includes('0 errores'));
  checks.push('Auditoría de coherencia: regla prohibida detectada y bloqueo de distribución, corrección literal');
 
+ // Module-level dashboard must derive status from all units without changing any record.
+ const controlModule=await page.evaluate(()=>({id:M().id,active:U().id,units:M().units.map(u=>u.id),before:JSON.stringify(M())}));
+ await page.locator('#moduleControlRefresh').click();
+ await page.waitForFunction(()=>!document.getElementById('moduleControlExport').disabled);
+ const moduleRows=page.locator('#moduleControlRows [data-module-control-unit]');
+ assert.equal(await moduleRows.count(),controlModule.units.length);
+ assert.equal(await page.evaluate(()=>JSON.stringify(M())),controlModule.before,'El control modificó la biblioteca');
+ assert.match(await page.locator('#moduleControlStatus').innerText(),/unidades listas/);
+ const activeRow=page.locator('[data-module-control-unit="'+controlModule.active+'"]');
+ assert.ok(await activeRow.getByText('Ver tareas e incidencias').count());
+ const alternative=controlModule.units.find(id=>id!==controlModule.active);
+ if(alternative){
+  await page.locator('[data-module-control-unit="'+alternative+'"]').getByRole('button',{name:'Abrir producción de esta unidad'}).click();
+  assert.equal(await page.evaluate(()=>U().id),alternative);
+  await page.waitForFunction(()=>!document.getElementById('moduleControlExport').disabled);
+  await activeRow.getByRole('button',{name:'Abrir producción de esta unidad'}).click();
+  assert.equal(await page.evaluate(()=>U().id),controlModule.active);
+  await page.waitForFunction(()=>!document.getElementById('moduleControlExport').disabled);
+ }
+ const moduleDownload=page.waitForEvent('download');await page.locator('#moduleControlExport').click();
+ const moduleFile=await moduleDownload;
+ const moduleReport=JSON.parse(await fs.readFile(await moduleFile.path(),'utf8'));
+ assert.equal(moduleReport.schema,'fp360.module.control.v1');
+ assert.equal(moduleReport.units.length,controlModule.units.length);
+ assert.ok(!JSON.stringify(moduleReport).includes('"gradeBook"'));
+ await page.screenshot({path:path.join(out,'control-modulo.png'),fullPage:true});
+ checks.push('Control del módulo: todas las unidades, navegación, informe reservado e inmutabilidad');
+
+
 
 
 
