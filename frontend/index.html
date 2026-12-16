@@ -54,6 +54,10 @@ body.workspace-shell{background:var(--shell-bg);font-size:14px}
 .visual-editor .visual-option textarea{min-height:44px}
 @media(max-width:760px){.visual-editor .visual-fields{grid-template-columns:1fr}}
 #adgUnitRows label{display:flex;align-items:flex-start;gap:.45rem;line-height:1.45;margin:.45rem 0;font-weight:400}#adgUnitRows label input{flex:0 0 auto;width:auto;margin:.2rem 0 0}#adgUnitRows details{margin:.65rem 0;padding:.6rem}#adgUnitRows summary{cursor:pointer}
+body[data-work-mode="manual"] [data-mode-only="api"],body[data-work-mode="api"] [data-mode-only="manual"]{display:none!important}
+#workModeBar{padding:10px 12px;margin:0 0 12px;background:white;border:1px solid var(--line);border-radius:8px;justify-content:space-between}
+#workModeDialog{width:min(720px,94vw);max-height:90vh;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:22px;color:var(--ink)}#workModeDialog::backdrop{background:#12365099}#workModeDialog .panel{margin:0}#workModeDialog .panel button{width:100%;margin-top:8px}
+@media(max-width:600px){#workModeDialog .cols{grid-template-columns:1fr}}
 </style></head><body><header><div><div class="eyebrow">FP360 · Herramientas para el profesorado</div><h1>Motor Editorial FP360</h1><div class="headnote">Estudio didáctico · Biblioteca local · IA opcional</div></div></header>
 <main><section id="settings"><div class="panel"><h2>1. Biblioteca de proyectos</h2><p class="muted">La identidad visual se guarda por módulo; cada unidad tiene su propia configuración.</p><label for="moduleSelect">Módulo guardado</label><select id="moduleSelect"></select><div class="bar" style="margin-top:8px"><button id="newModule" class="small secondary">+ Módulo</button><button id="deleteModule" class="small secondary">Eliminar módulo</button></div><label for="unitSelect">Unidad guardada</label><select id="unitSelect"></select><div class="bar" style="margin-top:8px"><button id="newUnit" class="small secondary">+ Unidad</button><button id="deleteUnit" class="small secondary">Eliminar unidad</button></div><p class="note" id="saveStatus" role="status">Guardado local automático si el navegador lo permite.</p><div class="bar"><button id="exportProject" class="secondary small">Exportar biblioteca JSON</button><button id="importProject" class="secondary small">Importar biblioteca JSON</button><input id="importFile" type="file" accept=".json,application/json" hidden></div></div>
 <div class="panel"><h2>2. Datos del módulo</h2><div class="cols"><div><label for="family">Familia profesional</label><input id="family" data-level="m" placeholder="Ej.: Administración y Gestión"></div><div><label for="cycle">Ciclo / enseñanza</label><input id="cycle" data-level="m" placeholder="Ej.: CFGM Gestión Administrativa"></div><div><label for="module">Nombre del módulo</label><input id="module" data-level="m" placeholder="Nombre oficial"></div><div><label for="code">Código</label><input id="code" data-level="m" placeholder="Código oficial, si consta"></div><div><label for="year">Curso / nivel</label><input id="year" data-level="m" placeholder="Ej.: 1.º"></div><div><label for="territory">Territorio / marco curricular</label><input id="territory" data-level="m" placeholder="Ej.: Canarias"></div></div><label for="sources">Fuentes curriculares y programación (nombres / enlaces / texto)</label><textarea id="sources" data-level="m" placeholder="Indica qué documentación aportarás a la plataforma IA. No se adjunta automáticamente."></textarea><label for="assessment">Sistema general de evaluación del módulo</label><textarea id="assessment" data-level="m" placeholder="Criterios, instrumentos, ponderaciones aprobadas, recuperaciones..."></textarea><label for="audience">Características generales del alumnado / recursos / accesibilidad</label><textarea id="audience" data-level="m" placeholder="Nivel, conocimientos previos, equipamiento, adaptaciones..."></textarea>
@@ -601,6 +605,7 @@ for(const k of ['aiProvider','aiModel','aiMax','aiType','aiPrompt','aiKey'])$(k)
 $('aiClear').onclick=aiReset;
 $('aiTransfer').disabled=true;$('aiCopy').disabled=true;
 $('aiSend').onclick=async()=>{
+ if(workMode!=='api'){aiStatus('Activa el modo API antes de enviar.',true);return;}
  if(aiBusy||rvBusy)return;
  try{
  if(!native)throw Error('Conexión API disponible únicamente en la aplicación Windows.');
@@ -949,6 +954,7 @@ $('rvParse').onclick=()=>{
  try{const a=rvAuthorized(),items=rv().parseProposal($('rvOutput').value,rvBatch.bindings);rvRender(items,{method:'manual',provider:a.provider,model:a.model});rvStatus('Propuesta manual validada estructuralmente. Procedencia declarada por el docente; revisa cada actividad.')}catch(e){rvStatus(String(e),true)}
 };
 $('rvSend').onclick=async()=>{
+ if(workMode!=='api'){rvStatus('Activa el modo API antes de enviar.',true);return;}
  if(rvBusy||aiBusy||prodBusy)return;
  try{
   if(!native)throw Error('API disponible en Windows. Usa el modo manual.');
@@ -1150,14 +1156,15 @@ const workspaceDefinitions=[
  ['security','CP','Copias y recuperación','Biblioteca local, exportación y restauración','SISTEMA'],
  ['help','AY','Ayuda y atajos','Guía de uso y límites de la aplicación','SISTEMA']
 ];
-let activeWorkspace='home',workspaceMounted=false;
+let activeWorkspace='home',workspaceMounted=false,workMode='manual';
 const workspacePages=new Map(),workspaceButtons=new Map();
 function makeEl(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
 function showWorkspace(key,scroll=true){
  if(!workspaceMounted||!workspacePages.has(key)||restoreBusy)return;
+ if(workMode==='api'&&key==='prompts')key='api';
  activeWorkspace=key;
  for(const [k,p] of workspacePages){p.hidden=k!==key;workspaceButtons.get(k).setAttribute('aria-current',k===key?'page':'false')}
- const def=workspaceDefinitions.find(d=>d[0]===key);$('workspaceTitle').textContent=def[2];$('workspaceDescription').textContent=def[3];
+ const def=workspaceDefinitions.find(d=>d[0]===key);$('workspaceTitle').textContent=key==='api'&&workMode==='manual'?'Generador manual de materiales':def[2];$('workspaceDescription').textContent=key==='api'&&workMode==='manual'?'Prepara, copia e importa respuestas JSON sin conexión API':def[3];
  if(key==='home')updateWorkspaceSummary();
  if(key==='unit')refreshADGUnit();
  if(key==='module'){renderADGCoverage();refreshEditionPanel();}
@@ -1353,6 +1360,7 @@ async function exportWholeModule(audience){
  finally{prodBusy=false;refreshProduction();refreshModuleControl();}
 }
 async function trackedApiGenerate(args,source,options={}){
+ if(workMode!=='api')throw Error('El modo manual no permite peticiones API. Cambia a modo API.');
  const m=M(),unitId=options.unitId||U().id,original=JSON.stringify(m.apiLedger);
  const current=()=>M()===m&&m.units.some(u=>u.id===unitId)&&(options.automatic||U().id===unitId);
  const p=await prod().prepareApiEntry(m.apiLedger,{id:uid(),unitId,provider:args.provider,model:args.model,source,prompt:args.prompt,maxTokens:args.maxTokens,date:new Date().toISOString()});
@@ -1713,7 +1721,7 @@ function makeAutomaticPanel(){
  const bar=makeEl('div','bar'),start=makeEl('button','','Iniciar producción'),stop=makeEl('button','secondary','Detener tras el paso actual'),close=makeEl('button','secondary','Cerrar');start.id='autoStart';stop.id='autoStop';close.id='autoClose';stop.disabled=true;bar.append(start,stop,close);d.append(bar);document.body.append(d);
  const controls=[provider,model,mode,...routeFields.map(([,e])=>e),max,cap,size,minimum,quota,attempts,minutes,penalty,pass,repeat,createPlan,weight,moduleMin,raMin,ceMin,required,allRA,recovery,consent];
  const tell=(text,bad=false)=>{status.textContent=text;status.classList.toggle('warn',bad);info.textContent=text;};
- open.onclick=async()=>{if(!native||prodBusy||aiBusy||rvBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy)return;
+ open.onclick=async()=>{if(workMode!=='api'||!native||prodBusy||aiBusy||rvBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy)return;
   open.disabled=true;const m=M();
   try{await loadProfiles();if(M()!==m||prodBusy||aiBusy||restoreBusy)return;consent.checked=false;createPlan.checked=false;evalPanel.open=!M().gradeBook.plan&&M().units.some(u=>u.selected.includes('grade'));status.textContent='Configura y autoriza la sesión.';d.showModal();}catch(e){tell(String(e),true);}finally{open.disabled=false;}};
  provider.onchange=()=>{model.value=sessionProfiles.find(p=>p.provider===provider.value)?.model||'';consent.checked=false;};
@@ -1722,7 +1730,7 @@ function makeAutomaticPanel(){
  d.addEventListener('cancel',e=>{if(automaticBusy)e.preventDefault();else consent.checked=false;});
  stop.onclick=()=>{automaticStop=true;stop.disabled=true;tell('Detención solicitada. Se conservará el paso actual si termina correctamente.');};
  start.onclick=async()=>{
-  if(automaticBusy||prodBusy||aiBusy||rvBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy)return;
+  if(workMode!=='api'||automaticBusy||prodBusy||aiBusy||rvBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy)return;
   if(!consent.checked){tell('Revisa y marca la autorización.',true);return;}
   if(curriculumDirty||coherenceDirty||editingDirty||gbDirty()||edDrafts.size||prDrafts.size||pfDrafts.size||exDrafts.size){tell('Guarda o descarta los borradores pendientes antes de iniciar.',true);return;}
   const number=e=>{if(!e.value.trim()||!e.checkValidity())throw Error('Valor no válido: '+e.id);return Number(e.value);};
@@ -1984,6 +1992,51 @@ function makeEncryptedPanel(){
  };
  return panel;
 }
+function workModeBusy(){return restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy||aiBusy||prodBusy||rvBusy||automaticBusy||catalogueBusy;}
+function modeElement(el,kind){if(el)el.dataset.modeOnly=kind;}
+function modeField(id,kind){
+ const el=$(id);if(!el)return;modeElement(el,kind);
+ const label=document.querySelector('label[for="'+id+'"]');if(label)modeElement(label,kind);
+}
+function applyWorkMode(mode){
+ if(!['manual','api'].includes(mode))throw Error('Modo de trabajo inválido.');
+ if(workModeBusy())throw Error('Termina la operación en curso antes de cambiar de modo.');
+ workMode=mode;document.body.dataset.workMode=mode;
+ // Retain every editor and all drafts. Only the visibility and send permission change.
+ for(const id of ['aiKey','rvKey','credentialKey'])if($(id))$(id).value='';
+ if($('aiConsent'))$('aiConsent').checked=false;if($('rvConsent'))$('rvConsent').checked=false;
+ const nav=workspaceButtons.get('api'),label=mode==='manual'?'Generador manual':'Inteligencia artificial';
+ if(nav){nav.lastChild.textContent=label;nav.setAttribute('aria-label',label);}
+ $('workModeLabel').textContent=mode==='manual'?'Modo manual · sin peticiones API':'Modo API · producción asistida';
+ $('navSearch').value='';$('navSearch').oninput();
+ const apiPanel=$('aiPrompt').closest('.panel');apiPanel.querySelector('h2').textContent=mode==='manual'?'Generador de materiales · copiar e importar':'Generación de materiales mediante API';
+ $('autoInfo').textContent=mode==='manual'?'Revisa los maestros y utiliza los ZIP locales cuando estén completos.':'Requiere perfiles API disponibles, contexto y originales aprobados.';
+ const consent=$('aiConsent').closest('label');consent.lastChild.textContent=mode==='manual'?' He revisado el texto y no contiene datos personales ni información confidencial. Autorizo copiarlo para uso externo.':' Confirmo que no hay datos personales ni información confidencial y autorizo esta petición de pago potencial.';
+ if(workMode==='api'&&activeWorkspace==='prompts')showWorkspace('api',false);else showWorkspace(activeWorkspace,false);
+ try{localStorage.setItem('fp360-last-work-mode',mode);}catch{}
+}
+function makeWorkModeChooser(){
+ const bar=makeEl('div','bar');bar.id='workModeBar';const label=makeEl('strong','','Modo manual · sin peticiones API');label.id='workModeLabel';
+ const button=makeEl('button','small secondary','Cambiar modo de trabajo');button.id='workModeChange';bar.append(label,button);
+ const dialog=makeEl('dialog');dialog.id='workModeDialog';
+ dialog.append(makeEl('h2','','¿Cómo vas a trabajar?'),makeEl('p','muted','Elige la modalidad para esta sesión. Puedes cambiarla en cualquier momento sin perder tus proyectos, materiales ni credenciales guardadas.'));
+ const manual=makeEl('button','','Modo manual');manual.id='workModeManual';
+ const api=makeEl('button','','Modo API');api.id='workModeApi';
+ const row=makeEl('div','cols'),m=makeEl('div','panel'),a=makeEl('div','panel');m.append(makeEl('h3','','Manual · copiar y pegar'),makeEl('p','muted','Prepara prompts, usa una IA externa o crea materiales localmente. Importa las respuestas, revisa y califica. FP360 no realiza peticiones API.'),manual);
+ a.append(makeEl('h3','','API · producción automática'),makeEl('p','muted','Utiliza perfiles protegidos disponibles, genera materiales y lotes, y compón el módulo completo. Configura tus credenciales si aún no existen.'),api);row.append(m,a);dialog.append(row);
+ const status=makeEl('p','muted');status.id='workModeHint';dialog.append(status);
+ const select=mode=>{try{applyWorkMode(mode);dialog.close();if(mode==='api'&&native&&!credentialProfiles.some(p=>p.configured&&!p.unavailable))showWorkspace('api');}catch(e){status.textContent=String(e);}};
+ manual.onclick=()=>select('manual');api.onclick=()=>select('api');
+ dialog.addEventListener('cancel',e=>{e.preventDefault();select(workMode);});
+ button.onclick=()=>{if(workModeBusy()){notice('Termina la operación actual antes de cambiar de modo.',true);return;}openWorkModeChooser();};
+ document.body.append(dialog);return bar;
+}
+function openWorkModeChooser(){
+ const d=$('workModeDialog');if(!d||d.open)return;
+ let last='';try{last=localStorage.getItem('fp360-last-work-mode')||'';}catch{}
+ $('workModeHint').textContent=(last?'Último modo utilizado: '+(last==='api'?'API':'manual')+'. ':'')+(native?'Las conexiones externas requieren una autorización de envío.':'Vista de navegador: no se realizan peticiones API nativas.');
+ d.showModal();(last==='api'?$('workModeApi'):$('workModeManual')).focus();
+}
 function mountWorkspace(){
  const main=document.querySelector('main'),settings=$('settings'),right=main.querySelector('section:not(#settings)');
  const lib=settings.children[0],module=settings.children[1],unit=settings.children[2],materials=settings.children[3];
@@ -2015,7 +2068,7 @@ function mountWorkspace(){
  }
  const grid=makeEl('div','dashboard-grid'),status=makeEl('div','panel'),quick=makeEl('div','panel');
  status.append(makeEl('h2','','Preparación del proyecto'));quick.append(makeEl('h2','','Accesos rápidos'));
- function launch(target,label,description,id,key){const row=makeEl('div','launch-row'),detail=makeEl('div'),p=makeEl('p','muted',description);if(id)p.id=id;p.style.margin='0';detail.append(makeEl('strong','',label),p);const b=makeEl('button','small secondary','Abrir');b.onclick=()=>showWorkspace(key);row.append(detail,b);target.append(row)}
+ function launch(target,label,description,id,key){const row=makeEl('div','launch-row'),detail=makeEl('div'),p=makeEl('p','muted',description);if(id)p.id=id;p.style.margin='0';detail.append(makeEl('strong','',label),p);const b=makeEl('button','small secondary','Abrir');b.onclick=()=>showWorkspace(key);if(key==='prompts')modeElement(row,'manual');row.append(detail,b);target.append(row)}
  launch(status,'Currículo','', 'dashCurriculum','unit');launch(status,'Identidad gráfica','', 'dashIdentity','identity');launch(status,'Producción','', 'dashMaterial','production');launch(status,'Evaluación','', 'dashGrade','grade');
  launch(quick,'Compositor de prompts','Crea instrucciones a partir del proyecto',null,'prompts');launch(quick,'Taller editorial','Importa, revisa y maqueta',null,'editorial');launch(quick,'Portafolios y exámenes','Prepara instrumentos de evaluación',null,'portfolio');launch(quick,'Producción del módulo','Retoma el primer paso pendiente',null,'production');launch(quick,'Copia de seguridad','Protege la biblioteca local',null,'security');
  grid.append(status,quick);home.append(metrics,grid);
@@ -2055,6 +2108,7 @@ function mountWorkspace(){
  const nav=makeEl('nav');nav.id='workspaceNav';nav.setAttribute('aria-label','Áreas de trabajo');
  const ns=makeEl('input');ns.type='search';ns.id='navSearch';ns.placeholder='Buscar herramienta…';ns.setAttribute('aria-label','Buscar herramienta');nav.append(ns);
  const content=makeEl('section');content.id='workspaceContent';content.append(strip);
+ content.append(makeWorkModeChooser());
  const heading=makeEl('div');heading.id='viewHeading';const names=makeEl('div'),title=makeEl('h2'),description=makeEl('p');title.id='workspaceTitle';description.id='workspaceDescription';names.append(title,description);heading.append(names);content.append(heading);
  let category='',categoryLabels=[];
  for(const [key,symbol,label,description,group] of workspaceDefinitions){
@@ -2064,11 +2118,16 @@ function mountWorkspace(){
   for(const item of groups[key]){if(!item)throw Error('Falta panel '+key);p.append(item)}
   content.append(p);workspacePages.set(key,p);
  }
- ns.oninput=()=>{const q=ns.value.trim().toLocaleLowerCase('es');for(const [key,,label,description] of workspaceDefinitions)workspaceButtons.get(key).hidden=!!q&&!((label+' '+description).toLocaleLowerCase('es').includes(q));for(const c of categoryLabels)c.hidden=![...workspaceButtons.values()].some(b=>b.dataset.group===c.dataset.group&&!b.hidden)};
+ ns.oninput=()=>{const q=ns.value.trim().toLocaleLowerCase('es');for(const [key,,label,description] of workspaceDefinitions)workspaceButtons.get(key).hidden=(workMode==='api'&&key==='prompts')||!!q&&!((label+' '+description+(key==='api'&&workMode==='manual'?' generador manual copiar pegar':'')).toLocaleLowerCase('es').includes(q));for(const c of categoryLabels)c.hidden=![...workspaceButtons.values()].some(b=>b.dataset.group===c.dataset.group&&!b.hidden)};
  main.replaceChildren(nav,content);document.body.classList.add('workspace-shell');
  $('about').querySelector('p').textContent='Utiliza el compositor manual o la conexión API opcional. Los documentos se componen localmente con los motores editoriales; revisa los originales, el currículo y cada archivo final antes de distribuirlo.';
  const footer=document.querySelector('.footer');footer.textContent='Motor Editorial FP360 · Alfa 0.27.2 · Biblioteca local · IA opcional';
- workspaceMounted=true;showWorkspace('home',false);
+ modeElement(credentialPanel,'api');modeElement(ledgerPanel,'api');modeElement(planPanel,'api');
+ for(const id of ['aiProvider','aiModel','aiKey','aiMax','aiSend','aiOutput','aiTransfer','aiCopy','rvKey','rvSend','autoOpen'])modeField(id,'api');
+ modeElement($('genCopy'),'manual');modeField('genManual','manual');modeElement($('genTransfer'),'manual');
+ // Manual batch import stays available in either mode to resume a saved batch.
+ modeElement($('rvCopy'),'manual');modeElement($('rvParse'),'manual');
+ workspaceMounted=true;applyWorkMode('manual');
 }
 
 
@@ -2117,7 +2176,7 @@ async function boot(){
  await refreshBackupSettings();
  await automaticBackupTick();
  setInterval(automaticBackupTick,15*60*1000);
- await runNativeSmoke();
+ if(await native('native_smoke_enabled'))await runNativeSmoke();else openWorkModeChooser();
 }
 boot().catch(e=>console.error(e));
 </script></body></html>
