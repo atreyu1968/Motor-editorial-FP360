@@ -1211,6 +1211,7 @@ function refreshModuleControl(){
  $('moduleControlExport').disabled=true;
  $('moduleStudent').disabled=$('moduleTeacher').disabled=true;
  $('moduleNext').disabled=true;$('moduleNextLabel').textContent='Calculando el siguiente paso…';
+ $('modulePlanExport').disabled=true;$('modulePlanRows').replaceChildren();$('modulePlanSummary').textContent='Calculando previsión…';
  moduleControlTimer=setTimeout(()=>runModuleControl(seq),100);
 }
 async function runModuleControl(seq){
@@ -1251,10 +1252,12 @@ async function runModuleControl(seq){
   const nextButton=$('moduleNext'),nextLabel=$('moduleNextLabel');
   if(reports.length===snapshot.units.length){
    const next=prod().nextModuleAction(snapshot,reports);
+   const plan=prod().planModuleProduction(snapshot,reports,Number($('modulePlanBatch').value));
+   renderModulePlan(plan,current);
    nextLabel.textContent=(next.unitId?(next.unit||'Unidad sin nombre')+' · ':'')+next.label;
    nextButton.disabled=next.kind==='complete'||prodBusy;
    nextButton.onclick=()=>{if(current())continueModuleProduction(mid);};
-  }else{nextLabel.textContent='Corrige las unidades con errores de lectura antes de continuar.';nextButton.disabled=true;}
+  }else{nextLabel.textContent='Corrige las unidades con errores de lectura antes de continuar.';nextButton.disabled=true;$('modulePlanSummary').textContent='Plan no disponible: hay unidades con errores de lectura.';}
   const exportButton=$('moduleControlExport');exportButton.disabled=false;
   const ready=!!native&&!prodBusy&&results.length>0&&results.every(r=>r.complete);
   $('moduleStudent').disabled=$('moduleTeacher').disabled=!ready;
@@ -1262,6 +1265,26 @@ async function runModuleControl(seq){
  }catch(e){
   if(current())$('moduleControlStatus').textContent='No se pudo revisar el módulo: '+String(e.message||e);
  }
+}
+function renderModulePlan(plan,current){
+ const t=plan.totals,root=$('modulePlanRows');root.replaceChildren();
+ $('modulePlanSummary').textContent=t.tasks+' tareas · '+t.reviewed+' revisadas · '+t.reuse+' reutilizables · '+t.review+' por revisar · '+t.generate+' sin maestro · '+t.local+' locales. Peticiones iniciales estimadas: '+t.estimatedRequests+(t.unestimated?' + '+t.unestimated+' sin estimar':'')+'.';
+ for(const u of plan.units){
+  const block=makeEl('details');block.dataset.planUnit=u.id;
+  block.append(makeEl('summary','',(u.unit||'Unidad sin nombre')+' · '+u.provider+' · '+u.tasks.length+' tareas'));
+  const goals=makeEl('p','muted','Objetivos: '+u.goals.activities+' actividades · '+u.goals.questions+' preguntas · '+u.goals.slides+' diapositivas · '+u.goals.infographics+' láminas.');
+  block.append(goals);
+  const edit=makeEl('button','small secondary','Editar cantidades y selección');
+  edit.onclick=()=>{if(!current()||prodBusy||aiBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy||rvBusy||restoreBusy)return;if(U().id!==u.id){notice('Abre primero la unidad desde el centro de control para conservar los borradores.');return;}showWorkspace('materials');};
+  block.append(edit);
+  const labels={reviewed:'Revisado',reuse:'Reutilizable',review:'Por revisar',generate:'Pendiente de maestro',local:'Configuración local'};
+  for(const a of u.tasks){
+   const line=makeEl('p','muted',a.title+' · '+labels[a.mode]+(a.target!==null?' · Objetivo '+a.target:'')+(a.actual!==null?' / guardado '+a.actual:'')+' · '+(a.requests===null?'Sin estimar':a.requests+' peticiones')+(a.note?' · '+a.note:''));
+   block.append(line);
+  }
+  root.append(block);
+ }
+ const b=$('modulePlanExport');b.disabled=false;b.onclick=()=>{if(current())download('FP360_plan_produccion_RESERVADO.json',JSON.stringify(plan,null,2),'application/json');};
 }
 // Recompute from the live library when the teacher clicks. Do not send API requests.
 async function continueModuleProduction(mid){
@@ -1377,7 +1400,14 @@ function mountWorkspace(){
  const moduleNextLabel=makeEl('p');moduleNextLabel.id='moduleNextLabel';moduleNextLabel.setAttribute('aria-live','polite');
  const moduleNext=makeEl('button','','Continuar producción del módulo');moduleNext.id='moduleNext';moduleNext.disabled=true;
  itinerary.append(moduleNextLabel,moduleNext);
- const controlRows=makeEl('div');controlRows.id='moduleControlRows';control.append(controlStatus,itinerary,controlBar,moduleExportStatus,controlRows);
+ const planPanel=makeEl('details');planPanel.append(makeEl('summary','','Plan de producción y previsión de peticiones'));
+ const planLabel=makeEl('label','','Tamaño de lote para la estimación (1–30)');planLabel.htmlFor='modulePlanBatch';
+ const planBatch=makeEl('input');planBatch.id='modulePlanBatch';planBatch.type='number';planBatch.min=1;planBatch.max=30;planBatch.step=1;planBatch.value=20;planBatch.onchange=()=>{if(!Number.isInteger(Number(planBatch.value))||Number(planBatch.value)<1||Number(planBatch.value)>30)planBatch.value=20;refreshModuleControl();};
+ const planSummary=makeEl('p','muted');planSummary.id='modulePlanSummary';planSummary.setAttribute('aria-live','polite');
+ const planRows=makeEl('div');planRows.id='modulePlanRows';
+ const planExport=makeEl('button','secondary','Exportar previsión reservada');planExport.id='modulePlanExport';planExport.disabled=true;
+ planPanel.append(planLabel,planBatch,planSummary,makeEl('p','muted','Previsión orientativa de peticiones iniciales. No estima coste ni tokens. No modifica las cantidades guardadas ni obliga a regenerar maestros existentes.'),planRows,planExport);
+ const controlRows=makeEl('div');controlRows.id='moduleControlRows';control.append(controlStatus,itinerary,planPanel,controlBar,moduleExportStatus,controlRows);
  const groups={home:[home],library:[searchPanel,lib],module:[module],unit:[unit],identity:[identity],materials:[materials],prompts:[$('timerPanel'),findPanel('steps'),$('currentPanel')],editorial:[$('editorialPanel')],practice:[findPanel('prInput')],production:[control,findPanel('prodRows')],portfolio:[findPanel('pfInput')],exam:[findPanel('exInput')],grade:[findPanel('gbPlan')],review:[findPanel('rvSelect')],api:[findPanel('aiPrompt')],security:[safety],help:[$('about'),right.lastElementChild]};
  const nav=makeEl('nav');nav.id='workspaceNav';nav.setAttribute('aria-label','Áreas de trabajo');
  const ns=makeEl('input');ns.type='search';ns.id='navSearch';ns.placeholder='Buscar herramienta…';ns.setAttribute('aria-label','Buscar herramienta');nav.append(ns);
