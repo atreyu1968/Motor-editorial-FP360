@@ -191,6 +191,7 @@ const native=window.__TAURI__?.core?.invoke;
 let nativeReady=false, writeQueue=Promise.resolve(), revision=0, saveFailed=false, restoreBusy=false;
 function save(){
  updateWorkspaceSummary();
+ if(workspaceMounted&&activeWorkspace==='production')refreshModuleControl();
  if(!native){browserSave();return;}
  if(!nativeReady){$('saveStatus').textContent='SQLite no disponible: exporta una copia JSON. No se sobrescribirá la base.';return;}
  const payload=JSON.stringify(state), id=++revision;
@@ -1140,7 +1141,7 @@ const workspaceDefinitions=[
  ['prompts','PR','Consola de prompts','Secuencia de trabajo y modo discreto','PRODUCCIÓN'],
  ['editorial','ED','Taller editorial','PDF, Word, PowerPoint e infografías','PRODUCCIÓN'],
  ['practice','SC','Prácticas HTML / SCORM','Recursos formativos interactivos','PRODUCCIÓN'],
- ['production','ZI','Producción integral','Revisiones, dependencias y paquetes ZIP','PRODUCCIÓN'],
+ ['production','ZI','Producción integral','Control del módulo, revisiones y paquetes ZIP','PRODUCCIÓN'],
  ['portfolio','PF','Portafolios','Actividades evaluables y corrección','EVALUACIÓN'],
  ['exam','EX','Pruebas objetivas','Bancos reservados y exámenes individuales','EVALUACIÓN'],
  ['grade','CE','Calificaciones','Resultados por RA, CE y módulo','EVALUACIÓN'],
@@ -1160,7 +1161,7 @@ function showWorkspace(key,scroll=true){
  const def=workspaceDefinitions.find(d=>d[0]===key);$('workspaceTitle').textContent=def[2];$('workspaceDescription').textContent=def[3];
  if(key==='home')updateWorkspaceSummary();
  if(key==='library')updateProjectResults();
- if(key==='production')refreshProduction();if(key==='api'){genRefresh();batchRefresh();}
+ if(key==='production'){refreshProduction();refreshModuleControl();}if(key==='api'){genRefresh();batchRefresh();}
  if(scroll)window.scrollTo({top:0,behavior:'instant'});
 }
 function togglePresenter(){
@@ -1199,6 +1200,57 @@ function updateProjectResults(){
  }
  $('projectCount').textContent=total+' unidades encontradas'+(total>150?' (se muestran las primeras 150; afina la búsqueda)':'');
 }
+// Module-wide overview is a read-only projection of the authoritative production reports.
+let moduleControlSeq=0,moduleControlTimer=null;
+function refreshModuleControl(){
+ if(!workspaceMounted||activeWorkspace!=='production')return;
+ const seq=++moduleControlSeq;
+ clearTimeout(moduleControlTimer);
+ $('moduleControlStatus').textContent='Actualizando el estado del módulo…';
+ $('moduleControlRows').replaceChildren();
+ $('moduleControlExport').disabled=true;
+ moduleControlTimer=setTimeout(()=>runModuleControl(seq),100);
+}
+async function runModuleControl(seq){
+ const m=M(),mid=m.id;
+ const current=()=>seq===moduleControlSeq&&activeWorkspace==='production'&&M().id===mid;
+ try{
+  // Snapshot prevents mixed versions while asynchronous SHA-256 operations run.
+  const snapshot=structuredClone(m),results=[];
+  for(const u of snapshot.units){
+   if(!current())return;
+   try{
+    const r=await prod().inspectProduction(snapshot,u,validateEditorial);
+    const tasks=r.tasks.map(t=>({id:t.id,title:t.title,status:t.status,version:t.record?.id??null,error:t.error,approved:t.approved}));
+    results.push({id:u.id,unit:u.unit,hours:u.hours,contextReady:r.contextReady,contextApproved:r.contextApproved,identityReady:r.identityReady,complete:r.complete&&!r.audit.errors,tasks,errors:r.audit.errors,warnings:r.audit.warnings,pending:r.audit.pending,next:prod().nextProductionAction(r).label,findings:r.audit.findings});
+   }catch(e){results.push({id:u.id,unit:u.unit,hours:u.hours,complete:false,tasks:[],errors:1,warnings:0,pending:0,next:'Revisa los datos de esta unidad.',findings:[],failure:String(e.message||e)});}
+  }
+  if(!current())return;
+  const count=results.reduce((a,r)=>a+r.tasks.length,0),reviewed=results.reduce((a,r)=>a+r.tasks.filter(t=>t.approved).length,0);
+  const completed=results.filter(r=>r.complete).length,errors=results.reduce((a,r)=>a+r.errors+r.tasks.filter(t=>t.error).length,0);
+  $('moduleControlStatus').textContent=completed+'/'+results.length+' unidades listas · '+reviewed+'/'+count+' tareas revisadas · '+errors+' incidencias de validación (pueden referirse al mismo recurso).';
+  const root=$('moduleControlRows');
+  for(const r of results){
+   const row=makeEl('div','note'+(r.complete?'':' warn'));row.dataset.moduleControlUnit=r.id;
+   const top=makeEl('div','bar spread');
+   top.append(makeEl('strong','',r.unit||'Unidad sin nombre'),makeEl('span','pill',r.complete?'Lista para exportar':'Pendiente'));
+   const progress=makeEl('progress');progress.max=Math.max(1,r.tasks.length);progress.value=r.tasks.filter(t=>t.approved).length;progress.setAttribute('aria-label','Tareas revisadas de '+r.unit);
+   const detail=makeEl('p','muted',progress.value+'/'+r.tasks.length+' tareas revisadas · '+r.errors+' errores de coherencia · '+r.warnings+' avisos');
+   const next=makeEl('p','',r.next);
+   const open=makeEl('button','small secondary','Abrir producción de esta unidad');
+   open.onclick=()=>{if(!current()||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy||aiBusy||prodBusy||rvBusy)return;if(!safeLeave())return;state.uid=r.id;fill();showWorkspace('production');$('prodRows').scrollIntoView({block:'start'});};
+   const details=makeEl('details');details.append(makeEl('summary','','Ver tareas e incidencias'));
+   for(const t of r.tasks)details.append(makeEl('p','muted',t.title+' · '+t.status+(t.version?' · '+t.version:'')+(t.error?' · '+t.error:'')));
+   for(const f of r.findings)details.append(makeEl('p','muted',f.severity+' · '+(f.task||'Unidad')+' · '+f.detail));
+   if(r.failure)details.append(makeEl('p','danger',r.failure));
+   row.append(top,progress,detail,next,open,details);root.append(row);
+  }
+  const exportButton=$('moduleControlExport');exportButton.disabled=false;
+  exportButton.onclick=()=>{if(!current())return;download('FP360-control-modulo-RESERVADO.json',JSON.stringify({schema:'fp360.module.control.v1',module:snapshot.module,generated:new Date().toISOString(),units:results,warning:'Informe reservado; no certifica calidad didáctica ni revisión visual, no contiene calificaciones ni maestros.'},null,2),'application/json')};
+ }catch(e){
+  if(current())$('moduleControlStatus').textContent='No se pudo revisar el módulo: '+String(e.message||e);
+ }
+}
 function mountWorkspace(){
  const main=document.querySelector('main'),settings=$('settings'),right=main.querySelector('section:not(#settings)');
  const lib=settings.children[0],module=settings.children[1],unit=settings.children[2],materials=settings.children[3];
@@ -1231,7 +1283,8 @@ function mountWorkspace(){
  launch(status,'Currículo','', 'dashCurriculum','unit');launch(status,'Identidad gráfica','', 'dashIdentity','identity');launch(status,'Producción','', 'dashMaterial','production');launch(status,'Evaluación','', 'dashGrade','grade');
  launch(quick,'Compositor de prompts','Crea instrucciones a partir del proyecto',null,'prompts');launch(quick,'Taller editorial','Importa, revisa y maqueta',null,'editorial');launch(quick,'Portafolios y exámenes','Prepara instrumentos de evaluación',null,'portfolio');launch(quick,'Copia de seguridad','Protege la biblioteca local',null,'security');
  grid.append(status,quick);home.append(metrics,grid);
- const groups={home:[home],library:[searchPanel,lib],module:[module],unit:[unit],identity:[identity],materials:[materials],prompts:[$('timerPanel'),findPanel('steps'),$('currentPanel')],editorial:[$('editorialPanel')],practice:[findPanel('prInput')],production:[findPanel('prodRows')],portfolio:[findPanel('pfInput')],exam:[findPanel('exInput')],grade:[findPanel('gbPlan')],review:[findPanel('rvSelect')],api:[findPanel('aiPrompt')],security:[safety],help:[$('about'),right.lastElementChild]};
+ const control=makeEl('div','panel');control.append(makeEl('h2','','Centro de control editorial del módulo'),makeEl('p','muted','Consulta todas las unidades del módulo activo. Este control no aprueba materiales, no cambia versiones y no genera paquetes automáticamente.'));const controlStatus=makeEl('p','status');controlStatus.id='moduleControlStatus';controlStatus.setAttribute('aria-live','polite');const controlBar=makeEl('div','bar');const controlRefresh=makeEl('button','secondary','Actualizar módulo');controlRefresh.id='moduleControlRefresh';controlRefresh.onclick=refreshModuleControl;const controlExport=makeEl('button','secondary','Exportar informe reservado');controlExport.id='moduleControlExport';controlExport.disabled=true;controlBar.append(controlRefresh,controlExport);const controlRows=makeEl('div');controlRows.id='moduleControlRows';control.append(controlStatus,controlBar,controlRows);
+ const groups={home:[home],library:[searchPanel,lib],module:[module],unit:[unit],identity:[identity],materials:[materials],prompts:[$('timerPanel'),findPanel('steps'),$('currentPanel')],editorial:[$('editorialPanel')],practice:[findPanel('prInput')],production:[control,findPanel('prodRows')],portfolio:[findPanel('pfInput')],exam:[findPanel('exInput')],grade:[findPanel('gbPlan')],review:[findPanel('rvSelect')],api:[findPanel('aiPrompt')],security:[safety],help:[$('about'),right.lastElementChild]};
  const nav=makeEl('nav');nav.id='workspaceNav';nav.setAttribute('aria-label','Áreas de trabajo');
  const ns=makeEl('input');ns.type='search';ns.id='navSearch';ns.placeholder='Buscar herramienta…';ns.setAttribute('aria-label','Buscar herramienta');nav.append(ns);
  const content=makeEl('section');content.id='workspaceContent';content.append(strip);
