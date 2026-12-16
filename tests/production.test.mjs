@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import {createBatch} from '../editorial/visual.mjs';
-import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction,parseAuditRules,formatAuditRules,inspectModuleProduction,moduleProductionStamp,buildModuleZip,nextModuleAction,planModuleProduction,normalizeApiLedger,apiLedgerSummary,prepareApiEntry,settleApiEntry,catalogueCoverage,availableApiProfiles,resolveAutomaticRoutes} from '../editorial/production.mjs';
+import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction,parseAuditRules,formatAuditRules,inspectModuleProduction,moduleProductionStamp,buildModuleZip,nextModuleAction,planModuleProduction,normalizeApiLedger,apiLedgerSummary,prepareApiEntry,settleApiEntry,catalogueCoverage,availableApiProfiles,resolveAutomaticRoutes,normalizeFamilyCatalogue,normalizeCatalogueLibrary,importFamilyCatalogue,snapshotFamilyModule,normalizeCatalogueSnapshot} from '../editorial/production.mjs';
 const mk=()=>{
  const m={id:'m',module:'M',sources:'Fuente contrastada',approved:true,identity:'existing',assetInventory:'Activos v1'};
  const doc=type=>({module:'M',unit:'U',type,title:type,criteria:[{id:'a',text:'CE literal'}],sections:[{criteria:['a'],blocks:[]}]});
@@ -283,4 +283,30 @@ test('Orquestador: cero, una o varias API disponibles, sin proveedores no config
  assert.deepEqual(resolveAutomaticRoutes(profiles,'smart','OpenAI',{},plan,budget).providers,['OpenAI']);
  assert.throws(()=>resolveAutomaticRoutes(profiles,'manual','OpenAI',{exam:'DeepSeek'},plan,budget),/Falta tarifa/);
  assert.ok(!JSON.stringify(smart).includes('apiKey'));
+});
+
+
+const familyFixture=()=>({schema:'fp360.curriculum.family.v1',id:'fixture-family-r1',family:'Familia ficticia',revision:'Revisión ficticia 1',territory:'Canarias',regional:'Referencia autonómica ficticia',cycles:[{id:'fixture-cycle',title:'Ciclo ficticio',modules:[{code:'0001',title:'Módulo ficticio',source:'Fuente ficticia de prueba',year:'1.º',hoursAnnual:96,contents:['Contenido de prueba'],outcomes:[{id:'RA1',text:'Resultado ficticio',criteria:[{id:'RA1.a',text:'Criterio ficticio'}]}]}]}]});
+test('Biblioteca curricular multi-familia: preferencia, revisión inmutable y copia por proyecto',()=>{
+ const f=familyFixture(),cat=normalizeFamilyCatalogue(f),lib=importFamilyCatalogue(null,f);
+ assert.equal(lib.defaultId,'adg');const pinned=normalizeCatalogueLibrary({...lib,defaultId:cat.id});
+ assert.deepEqual(normalizeCatalogueLibrary(JSON.parse(JSON.stringify(pinned))),pinned);
+ const snap=snapshotFamilyModule(cat,cat.cycles[0],cat.cycles[0].modules[0]);
+ assert.deepEqual(normalizeCatalogueSnapshot(JSON.parse(JSON.stringify(snap))),snap);
+ f.cycles[0].modules[0].outcomes[0].criteria[0].text='Modificado';
+ assert.throws(()=>importFamilyCatalogue(pinned,f),/Ya existe/);
+ f.id='fixture-family-r2';f.revision='Revisión ficticia 2';
+ const newer=importFamilyCatalogue(pinned,f);
+ assert.equal(newer.catalogues.length,2);assert.equal(newer.defaultId,cat.id);
+ assert.equal(snap.record.outcomes[0].criteria[0].text,'Criterio ficticio');
+ assert.equal(importFamilyCatalogue(newer,cat).catalogues.length,2);
+ const bundled=importFamilyCatalogue(null,newer);assert.equal(bundled.catalogues.length,2);
+ assert.throws(()=>normalizeCatalogueLibrary({...newer,defaultId:'unknown'}),/predeterminado/);
+});
+test('Catálogos externos: rechaza módulos sin CE, IDs repetidos, horas y campos de esquema inválidos',()=>{
+ let f=familyFixture();f.cycles[0].modules[0].outcomes[0].criteria=[];assert.throws(()=>normalizeFamilyCatalogue(f));
+ f=familyFixture();f.cycles[0].modules[0].outcomes[0].criteria.push({id:'RA1.a',text:'Otro'});assert.throws(()=>normalizeFamilyCatalogue(f));
+ f=familyFixture();f.cycles[0].modules.push(structuredClone(f.cycles[0].modules[0]));assert.throws(()=>normalizeFamilyCatalogue(f),/duplicado/);
+ f=familyFixture();f.cycles[0].modules[0].hoursAnnual=-1;assert.throws(()=>normalizeFamilyCatalogue(f),/Horas/);
+ f=familyFixture();f.id='adg';assert.throws(()=>normalizeFamilyCatalogue(f),/reservado/);
 });
