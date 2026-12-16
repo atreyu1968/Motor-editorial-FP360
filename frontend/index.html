@@ -1209,6 +1209,7 @@ function refreshModuleControl(){
  $('moduleControlStatus').textContent='Actualizando el estado del módulo…';
  $('moduleControlRows').replaceChildren();
  $('moduleControlExport').disabled=true;
+ $('moduleStudent').disabled=$('moduleTeacher').disabled=true;
  moduleControlTimer=setTimeout(()=>runModuleControl(seq),100);
 }
 async function runModuleControl(seq){
@@ -1246,10 +1247,52 @@ async function runModuleControl(seq){
    row.append(top,progress,detail,next,open,details);root.append(row);
   }
   const exportButton=$('moduleControlExport');exportButton.disabled=false;
+  const ready=!!native&&!prodBusy&&results.length>0&&results.every(r=>r.complete);
+  $('moduleStudent').disabled=$('moduleTeacher').disabled=!ready;
   exportButton.onclick=()=>{if(!current())return;download('FP360-control-modulo-RESERVADO.json',JSON.stringify({schema:'fp360.module.control.v1',module:snapshot.module,generated:new Date().toISOString(),units:results,warning:'Informe reservado; no certifica calidad didáctica ni revisión visual, no contiene calificaciones ni maestros.'},null,2),'application/json')};
  }catch(e){
   if(current())$('moduleControlStatus').textContent='No se pudo revisar el módulo: '+String(e.message||e);
  }
+}
+async function exportWholeModule(audience){
+ if(!native||prodBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy||aiBusy||rvBusy)return;
+ if(coherenceDirty||curriculumDirty||editingDirty){notice('Guarda o descarta las ediciones pendientes antes de exportar.',true);return;}
+ const m=M(),key=edKey(),status=$('moduleExportStatus');
+ const tell=(text,bad=false)=>{status.textContent=text;status.classList.toggle('danger',bad);};
+ prodBusy=true;++prodSeq;
+ $('moduleStudent').disabled=$('moduleTeacher').disabled=$('prodStudent').disabled=$('prodTeacher').disabled=true;
+ try{
+  const items=await prodSyncAssets(m,key);
+  const snapshot=structuredClone(m),reports=await prod().inspectModuleProduction(snapshot,validateEditorial);
+  const stamp=prod().moduleProductionStamp(reports);
+  const allTasks=reports.flatMap(x=>prod().packageTasks(x.report,audience));
+  if(!allTasks.length)throw Error('No hay materiales para este destinatario.');
+  if(!items.some(x=>x.active&&x.role==='guide'))throw Error('Falta guía de identidad activa.');
+  if(!confirm('Generar el módulo completo para '+audience.toUpperCase()+'. El ZIP incluye solo ese destinatario y requiere revisión final antes de distribuir. ¿Continuar?')){tell('Exportación cancelada.');return;}
+  const images={roles:{},byName:Object.create(null)};
+  const names=new Set(allTasks.filter(t=>t.source==='editorial').flatMap(t=>t.record.doc.sections.flatMap(s=>s.blocks.filter(b=>b.kind==='image').map(b=>b.asset))));
+  const candidates=items.filter(a=>a.active&&(['cover','header','footer','teacher','wide'].includes(a.role)||names.has(a.name)));
+  if(candidates.reduce((n,a)=>n+a.size,0)>80*1024*1024)throw Error('Originales superiores a 80 MiB.');
+  for(const a of candidates){
+   if(!/\.(png|jpe?g|webp)$/i.test(a.name))continue;
+   if(names.has(a.name)&&items.filter(x=>x.active&&x.name===a.name).length!==1)throw Error('Referencia gráfica ambigua.');
+   const raw=await native('read_graphic',{moduleId:m.id,assetId:a.id}),img=await decodeEditorialImage(raw,a.name.split('.').pop(),'asset_'+a.id);
+   if(['cover','header','footer','teacher','wide'].includes(a.role))images.roles[a.role]=img;
+   if(names.has(a.name))images.byName[a.name]=img;
+  }
+  if(!images.roles.header||!images.roles.footer||[...names].some(n=>!Object.hasOwn(images.byName,n)))throw Error('Faltan originales gráficos necesarios.');
+  const result=await prod().buildModuleZip(reports,audience,async(x,t,aud)=>{
+   if(key!==edKey()||M()!==m)throw Error('Proyecto modificado.');
+   tell('Componiendo '+x.unit+' · '+t.title+'…');
+   return prod().renderProductionTask(t,aud,snapshot,images,window);
+  });
+  await prodSyncAssets(m,key);
+  const current=await prod().inspectModuleProduction(M(),validateEditorial);
+  if(key!==edKey()||M()!==m||stamp!==prod().moduleProductionStamp(current))throw Error('Contenido, contexto o activos modificados; paquete descartado.');
+  const ok=await native('export_production',{payload:bytesBase64(result.bytes),audience:'modulo-'+audience});
+  tell(ok?'Módulo guardado: '+result.units.filter(u=>u.file).length+' ZIP de unidades. Revisión final pendiente.':'Exportación cancelada.');
+ }catch(e){tell(String(e),true)}
+ finally{prodBusy=false;refreshProduction();refreshModuleControl();}
 }
 function mountWorkspace(){
  const main=document.querySelector('main'),settings=$('settings'),right=main.querySelector('section:not(#settings)');
@@ -1283,7 +1326,13 @@ function mountWorkspace(){
  launch(status,'Currículo','', 'dashCurriculum','unit');launch(status,'Identidad gráfica','', 'dashIdentity','identity');launch(status,'Producción','', 'dashMaterial','production');launch(status,'Evaluación','', 'dashGrade','grade');
  launch(quick,'Compositor de prompts','Crea instrucciones a partir del proyecto',null,'prompts');launch(quick,'Taller editorial','Importa, revisa y maqueta',null,'editorial');launch(quick,'Portafolios y exámenes','Prepara instrumentos de evaluación',null,'portfolio');launch(quick,'Copia de seguridad','Protege la biblioteca local',null,'security');
  grid.append(status,quick);home.append(metrics,grid);
- const control=makeEl('div','panel');control.append(makeEl('h2','','Centro de control editorial del módulo'),makeEl('p','muted','Consulta todas las unidades del módulo activo. Este control no aprueba materiales, no cambia versiones y no genera paquetes automáticamente.'));const controlStatus=makeEl('p','status');controlStatus.id='moduleControlStatus';controlStatus.setAttribute('aria-live','polite');const controlBar=makeEl('div','bar');const controlRefresh=makeEl('button','secondary','Actualizar módulo');controlRefresh.id='moduleControlRefresh';controlRefresh.onclick=refreshModuleControl;const controlExport=makeEl('button','secondary','Exportar informe reservado');controlExport.id='moduleControlExport';controlExport.disabled=true;controlBar.append(controlRefresh,controlExport);const controlRows=makeEl('div');controlRows.id='moduleControlRows';control.append(controlStatus,controlBar,controlRows);
+ const control=makeEl('div','panel');control.append(makeEl('h2','','Centro de control editorial del módulo'),makeEl('p','muted','Consulta todas las unidades del módulo activo. Este control no aprueba materiales, no cambia versiones y no genera paquetes automáticamente.'));const controlStatus=makeEl('p','status');controlStatus.id='moduleControlStatus';controlStatus.setAttribute('aria-live','polite');const controlBar=makeEl('div','bar');const controlRefresh=makeEl('button','secondary','Actualizar módulo');controlRefresh.id='moduleControlRefresh';controlRefresh.onclick=refreshModuleControl;const controlExport=makeEl('button','secondary','Exportar informe reservado');controlExport.id='moduleControlExport';controlExport.disabled=true;controlBar.append(controlRefresh,controlExport);
+ const moduleStudent=makeEl('button','','ZIP módulo · Alumnado'),moduleTeacher=makeEl('button','secondary','ZIP módulo · Profesorado reservado');
+ moduleStudent.id='moduleStudent';moduleTeacher.id='moduleTeacher';moduleStudent.disabled=moduleTeacher.disabled=true;
+ moduleStudent.onclick=()=>exportWholeModule('alumnado');moduleTeacher.onclick=()=>exportWholeModule('profesorado');controlBar.append(moduleStudent,moduleTeacher);
+ const moduleExportStatus=makeEl('p','muted');moduleExportStatus.id='moduleExportStatus';moduleExportStatus.setAttribute('aria-live','polite');
+ moduleExportStatus.textContent=native?'Disponibles cuando todas las unidades estén revisadas. Límite 48 MiB por ZIP.':'La producción completa requiere Windows y originales locales.';
+ const controlRows=makeEl('div');controlRows.id='moduleControlRows';control.append(controlStatus,controlBar,moduleExportStatus,controlRows);
  const groups={home:[home],library:[searchPanel,lib],module:[module],unit:[unit],identity:[identity],materials:[materials],prompts:[$('timerPanel'),findPanel('steps'),$('currentPanel')],editorial:[$('editorialPanel')],practice:[findPanel('prInput')],production:[control,findPanel('prodRows')],portfolio:[findPanel('pfInput')],exam:[findPanel('exInput')],grade:[findPanel('gbPlan')],review:[findPanel('rvSelect')],api:[findPanel('aiPrompt')],security:[safety],help:[$('about'),right.lastElementChild]};
  const nav=makeEl('nav');nav.id='workspaceNav';nav.setAttribute('aria-label','Áreas de trabajo');
  const ns=makeEl('input');ns.type='search';ns.id='navSearch';ns.placeholder='Buscar herramienta…';ns.setAttribute('aria-label','Buscar herramienta');nav.append(ns);
