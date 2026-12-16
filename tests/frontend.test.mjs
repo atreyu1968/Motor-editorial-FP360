@@ -28,6 +28,7 @@ test('Motor de composición y aislamiento',()=>{
  assert.equal(run("provider()"),"DeepSeek");
  assert.ok(run("M().assets==='portada-A.png'"));
  run("U().provider='Claude';state=normalize(JSON.parse(JSON.stringify(state)))");assert.equal(run("provider()"),"Claude");assert.ok(run("promptFor('manual').includes('Plataforma: Claude')"));
+ for(const provider of ['Qwen','Kimi']){run("U().provider="+JSON.stringify(provider)+";state=normalize(JSON.parse(JSON.stringify(state)))");assert.equal(run("provider()"),provider);assert.ok(run("promptFor('manual')").includes('Plataforma: '+provider));}
 });
 
 test('Inventario activo y revocación de aprobación',()=>{
