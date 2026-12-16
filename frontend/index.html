@@ -76,7 +76,7 @@ const defaultsM={family:'',cycle:'',module:'',code:'',year:'',territory:'Canaria
 const uid=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,9);
 const makeUnit=(x={})=>({...defaultsU,selected:[...defaultsU.selected],marks:[],edits:{},editorialDocs:[],practiceDocs:[],portfolioDocs:[],examDocs:[],curriculum:null,batch:null,auditRules:[],production:{choices:{},reviews:{},contextReview:''},id:uid(),...x});const makeModule=(x={})=>{const m={...defaultsM,id:uid(),units:[makeUnit()],gradeBook:{plan:null,records:[]},apiLedger:{limit:0,budget:0,rates:[],entries:[]},...x};m.edition=window.FP360PRODUCTION.normalizeEdition(x.edition,m.id);return m;};
 function initial(){const m=makeModule();return {version,modules:[m],mid:m.id,uid:m.units[0].id};}
-function normalize(raw){if(!raw||raw.version!==version||!Array.isArray(raw.modules)||!raw.modules.length)throw Error('Formato de biblioteca no compatible');const seen=new Set();let modules=raw.modules.map(o=>{if(!o||!Array.isArray(o.units)||!o.units.length)throw Error('Módulo sin unidades');let m=makeModule();for(const f of mFields){if(f==='approved')m[f]=o[f]===true;else if(typeof o[f]==='string'||typeof o[f]==='number')m[f]=o[f];}m.assetInventory=typeof o.assetInventory==='string'?o.assetInventory:'';if(!['ask','existing','partial','create'].includes(m.identity))m.identity='ask';if(m.identity==='ask')m.approved=false;m.id=String(o.id||uid());if(seen.has(m.id))m.id=uid();seen.add(m.id);m.units=o.units.map(a=>{let u=makeUnit();for(const f of uFields)if(typeof a[f]==='string'||typeof a[f]==='number')u[f]=a[f];if(!['ChatGPT','Gemini','DeepSeek','Claude','Qwen','Kimi'].includes(u.provider))u.provider='ChatGPT';u.id=String(a.id||uid());if(seen.has(u.id))u.id=uid();seen.add(u.id);u.selected=Array.isArray(a.selected)?resources.map(r=>r[0]).filter(k=>a.selected.includes(k)):[...defaultsU.selected];u.marks=Array.isArray(a.marks)?a.marks.filter(x=>typeof x==='string'):[];u.edits={};if(a.edits&&typeof a.edits==='object')for(const [k,v] of Object.entries(a.edits))if(['context','identity','audit','package','scenario',...resources.map(r=>r[0])].includes(k)&&typeof v==='string')u.edits[k]=v;u.current=String(a.current||'context');u.editorialDocs=normalizeEditorialDocs(a.editorialDocs);u.practiceDocs=normalizePracticeDocs(a.practiceDocs);u.portfolioDocs=normalizePortfolioDocs(a.portfolioDocs);u.examDocs=normalizeExamDocs(a.examDocs);u.curriculum=a.curriculum==null?null:window.FP360VISUAL.normalizeCurriculum(a.curriculum);u.batch=a.batch==null?null:window.FP360VISUAL.normalizeBatch(a.batch);u.auditRules=a.auditRules==null?[]:window.FP360PRODUCTION.normalizeAuditRules(a.auditRules);u.production=a.production===undefined?{choices:{},reviews:{},contextReview:''}:window.FP360PRODUCTION.normalizeProduction(a.production);return u});m.gradeBook=o.gradeBook===undefined?{plan:null,records:[]}:window.FP360GRADE.normalizeBook(o.gradeBook);m.apiLedger=window.FP360PRODUCTION.normalizeApiLedger(o.apiLedger);m.edition=window.FP360PRODUCTION.normalizeEdition(o.edition,m.id);if(o.catalogue!=null)m.catalogue=window.FP360PRODUCTION.normalizeCatalogueSnapshot(o.catalogue);return m});let m=modules.find(x=>x.id===raw.mid)||modules[0];let u=m.units.find(x=>x.id===raw.uid)||m.units[0];return {version,modules,mid:m.id,uid:u.id};}
+function normalize(raw){if(!raw||raw.version!==version||!Array.isArray(raw.modules)||!raw.modules.length)throw Error('Formato de biblioteca no compatible');const seen=new Set();let modules=raw.modules.map(o=>{if(!o||!Array.isArray(o.units)||!o.units.length)throw Error('Módulo sin unidades');let m=makeModule();for(const f of mFields){if(f==='approved')m[f]=o[f]===true;else if(typeof o[f]==='string'||typeof o[f]==='number')m[f]=o[f];}m.assetInventory=typeof o.assetInventory==='string'?o.assetInventory:'';if(!['ask','existing','partial','create'].includes(m.identity))m.identity='ask';if(m.identity==='ask')m.approved=false;m.id=String(o.id||uid());if(seen.has(m.id))m.id=uid();seen.add(m.id);m.units=o.units.map(a=>{let u=makeUnit();for(const f of uFields)if(typeof a[f]==='string'||typeof a[f]==='number')u[f]=a[f];if(!['ChatGPT','Gemini','DeepSeek','Claude','Qwen','Kimi'].includes(u.provider))u.provider='ChatGPT';u.id=String(a.id||uid());if(seen.has(u.id))u.id=uid();seen.add(u.id);u.selected=Array.isArray(a.selected)?resources.map(r=>r[0]).filter(k=>a.selected.includes(k)):[...defaultsU.selected];u.marks=Array.isArray(a.marks)?a.marks.filter(x=>typeof x==='string'):[];u.edits={};if(a.edits&&typeof a.edits==='object')for(const [k,v] of Object.entries(a.edits))if(['context','identity','audit','package','scenario',...resources.map(r=>r[0])].includes(k)&&typeof v==='string')u.edits[k]=v;u.current=String(a.current||'context');u.editorialDocs=normalizeEditorialDocs(a.editorialDocs);u.practiceDocs=normalizePracticeDocs(a.practiceDocs);u.portfolioDocs=normalizePortfolioDocs(a.portfolioDocs);u.examDocs=normalizeExamDocs(a.examDocs);u.curriculum=a.curriculum==null?null:window.FP360VISUAL.normalizeCurriculum(a.curriculum);u.batch=a.batch==null?null:window.FP360VISUAL.normalizeBatch(a.batch);u.auditRules=a.auditRules==null?[]:window.FP360PRODUCTION.normalizeAuditRules(a.auditRules);u.production=a.production===undefined?{choices:{},reviews:{},contextReview:''}:window.FP360PRODUCTION.normalizeProduction(a.production);return u});m.gradeBook=o.gradeBook===undefined?{plan:null,records:[]}:window.FP360GRADE.normalizeBook(o.gradeBook);m.apiLedger=window.FP360PRODUCTION.normalizeApiLedger(o.apiLedger);m.edition=window.FP360PRODUCTION.normalizeEdition(o.edition,m.id);if(o.catalogue!=null)m.catalogue=window.FP360PRODUCTION.normalizeCatalogueSnapshot(o.catalogue);if(o.programming!=null)m.programming=window.FP360PRODUCTION.normalizeProgramming(o.programming);return m});let m=modules.find(x=>x.id===raw.mid)||modules[0];let u=m.units.find(x=>x.id===raw.uid)||m.units[0];return {version,modules,mid:m.id,uid:u.id};}
 
 const EDITORIAL_VERSION='fp360.editorial.v1';
 const EDITORIAL_TYPES={manual:'alumnado',guide:'profesorado',activities:'alumnado',solutions:'profesorado',case:'alumnado',unit_plan:'profesorado',presentation:'alumnado',infographic:'alumnado'};
@@ -207,7 +207,7 @@ const providers={ChatGPT:{url:'https://chatgpt.com/',instruction:'Adapta la entr
 function provider(){return Object.hasOwn(providers,U().provider)?U().provider:'ChatGPT'}
 function adapt(text){const clean=text.split('\n\n=== ADAPTACIÓN DE PLATAFORMA FP360 ===')[0];return clean+'\n\n=== ADAPTACIÓN DE PLATAFORMA FP360 ===\nPlataforma: '+provider()+'\n'+providers[provider()].instruction+'\nNo envíes datos personales ni claves. Distingue lo generado de lo pendiente. La aprobación curricular y editorial corresponde al docente.\n\nINVENTARIO LOCAL DE ORIGINALES (no enviados a la IA):\n'+(M().assetInventory||'No consta un inventario de archivos activos; comprueba los originales.')+'\nSolicita únicamente los originales que no estén ya adjuntos. No interpretes el inventario como prueba de acceso al contenido.';}
 function opt(select,value,label){const o=document.createElement('option');o.value=value;o.textContent=label;select.append(o)}
-function fill(){const m=M(),u=U();$('moduleSelect').replaceChildren();state.modules.forEach((v,i)=>opt($('moduleSelect'),v.id,(v.module||`Módulo sin nombre ${i+1}`)+editionSuffix(v)));$('moduleSelect').value=m.id;$('unitSelect').replaceChildren();m.units.forEach((v,i)=>opt($('unitSelect'),v.id,v.unit||`Unidad sin nombre ${i+1}`));$('unitSelect').value=u.id;for(const f of [...mFields,...uFields]){const e=$(f),v=(mFields.includes(f)?m:u)[f];if(e.type==='checkbox')e.checked=!!v;else e.value=v??'';}for(const [k] of resources)$('res-'+k).checked=u.selected.includes(k);$('approved').disabled=m.identity==='ask';save();render();resetTimer();fillEditorial();fillPractice();fillPortfolio();fillExam();fillGradebook();clearVisual();fillCurriculum();aiReset();genRefresh();batchRefresh();fillCoherence();refreshProduction();refreshADGUnit();renderADGCoverage();refreshEditionPanel();updateWorkspaceSummary();if(activeWorkspace==='library')updateProjectResults();if(native)refreshAssetList();else{$('assetManager').hidden=true;}}
+function fill(){const m=M(),u=U();$('moduleSelect').replaceChildren();state.modules.forEach((v,i)=>opt($('moduleSelect'),v.id,(v.module||`Módulo sin nombre ${i+1}`)+editionSuffix(v)));$('moduleSelect').value=m.id;$('unitSelect').replaceChildren();m.units.forEach((v,i)=>opt($('unitSelect'),v.id,v.unit||`Unidad sin nombre ${i+1}`));$('unitSelect').value=u.id;for(const f of [...mFields,...uFields]){const e=$(f),v=(mFields.includes(f)?m:u)[f];if(e.type==='checkbox')e.checked=!!v;else e.value=v??'';}for(const [k] of resources)$('res-'+k).checked=u.selected.includes(k);$('approved').disabled=m.identity==='ask';save();render();resetTimer();fillEditorial();fillPractice();fillPortfolio();fillExam();fillGradebook();clearVisual();fillCurriculum();aiReset();genRefresh();batchRefresh();fillCoherence();refreshProduction();refreshADGUnit();renderADGCoverage();refreshEditionPanel();refreshProgrammingPanel();updateWorkspaceSummary();if(activeWorkspace==='library')updateProjectResults();if(native)refreshAssetList();else{$('assetManager').hidden=true;}}
 function context(){const m=M(),u=U();return `CONTEXTO DEL PROYECTO (datos aportados por el docente; no sustituyen las fuentes oficiales)\nFamilia: ${val(m.family)}\nCiclo/enseñanza: ${val(m.cycle)}\nMódulo: ${val(m.module)} · Código: ${val(m.code)}\nCurso/nivel: ${val(m.year)} · Territorio: ${val(m.territory)}\nUnidad: ${val(u.unit)} · Duración: ${val(u.hours,'No indicada')} h\nFuentes y programación: ${val(m.sources,'Pendiente de aportar/contrastar')}\nRA: ${val(u.ra,'Pendientes de aportar/contrastar')}\nCE: ${val(u.ce,'Pendientes de aportar/contrastar')}\nContenidos y metodología: ${val(u.contents)}\nAlumnado y recursos: ${val(m.audience)}\nEvaluación del módulo: ${val(m.assessment,'Pendiente de confirmar; no inventar ponderaciones')}\nCaso profesional: ${val(u.scenario,'Proponer uno ficticio pertinente y pedir aprobación')}\nRequisitos específicos: ${val(u.constraints,'Aplicar únicamente los que correspondan y verificar fuentes')}\nInstrucciones adicionales: ${val(u.extras,'Sin instrucciones adicionales')}.\n\nREGLAS COMUNES: utiliza español de España, respeta literalmente los RA y CE verificados, distingue fuentes oficiales de propuestas, no inventes normativa ni atribuyas competencias o calificaciones sin evidencia. No uses datos personales reales. Ajusta la complejidad y la seguridad al ámbito profesional; no conviertas una práctica simulada en una instrucción insegura. No afirmes que has creado archivos, ejecutado código o verificado un resultado si no puedes demostrarlo. Pregunta por datos imprescindibles ausentes sin repetir los ya facilitados.`;}
 function identity(){const m=M();const desc={ask:'SIN DECISIÓN: pregunta expresamente si existen activos gráficos originales y guía de identidad visual; ofrece A) reutilizar ambos, B) crear ambos, C) completar recursos parciales. Espera la respuesta.',existing:'REUTILIZAR: inventaría los originales y la guía disponibles; solicita solo lo que falte. No regeneres ni sobrescribas. Para cualquier adaptación solicita autorización.',partial:'PARCIAL: inventaría lo disponible y lo ausente (incluida la guía); pide autorización específica antes de crear o adaptar únicamente lo que falte.',create:'CREACIÓN AUTORIZADA: genera los activos nuevos y guía por separado para aprobación, sin sobrescribir originales.'}[m.identity];return `IDENTIDAD VISUAL DEL MÓDULO\nDecisión registrada: ${desc}\nInventario aportado: ${val(m.assets,'No aportado en el compositor; comprobar adjuntos de ChatGPT')}\nAprobación indicada por el docente: ${m.approved?'Sí; confirma que los originales y la guía están disponibles, y no sustituyas nada.':'No; solicita aprobación explícita antes de generar los materiales definitivos.'}\nSi el docente ya ha contestado o adjuntado archivos en esta conversación, respeta esa respuesta y no repitas preguntas innecesarias. La disponibilidad real de los activos debe comprobarse; el compositor no adjunta archivos. No uses una identidad nueva por defecto.`;}
 function editorial(){const m=M();return `NORMA EDITORIAL OBLIGATORIA\nUsa los mismos activos originales y guía aprobada en TODO el módulo, también en nuevas unidades. Portada gráfica A4 vertical a página completa sin márgenes blancos, fondo sin texto preferentemente, título y metadatos editables, zonas seguras. Cabecera y pie como bandas gráficas derivadas de la misma imagen, con numeración editable y sin deformaciones. Mantén variantes reconocibles para alumnado y profesorado.\nA4 interior: márgenes laterales de al menos ${n(m.margin,20,15,35)} mm; verticales de al menos ${n(m.vertical,25,20,40)} mm, ampliados según las bandas; separación mínima cuerpo/bandas 5 mm. Celdas: relleno lateral real ${n(m.cell,3,3,8)} mm y vertical ${n(m.cellV,2.5,2.5,8)} mm como mínimos; recuadros: ${n(m.boxPad,4,4,10)} mm en todos los lados y separación mínima 3 mm. Texto principal ${n(m.font,11,11,16)}–${Math.max(n(m.font,11,11,16),12)} pt, tablas ≥10 pt; filas y recuadros de altura automática, textos con salto de línea, columnas dentro del ancho útil, encabezados de tablas repetidos, números alineados a la derecha cuando proceda. No recortes ni superpongas textos. Si no cabe, redistribuye, amplía o pagina, no reduzcas la tipografía excesivamente.\nEn Word, configura márgenes reales de celda y evita altura exacta; en PDF calcula anchuras y renderiza todas las páginas; en PowerPoint usa márgenes internos y zonas seguras; en infografías usa tamaños legibles y composición sin desbordamientos; en HTML/SCORM usa box-sizing:border-box, padding real, rejillas responsivas, min-width:0, envoltura de texto y comprueba pantallas pequeñas.\nMantén la accesibilidad y una imagen coherente sin sustituir el contenido por imágenes de texto. Preferencias: ${val(m.style,'Según identidad aprobada')}. Si no hay activos aprobados y disponibles, detén la generación definitiva y solicita lo imprescindible; puedes proponer un borrador de contenido identificado como tal, sin inventar activos. Revisa visualmente todas las páginas exportadas y corrige defectos antes de entregar; informa de pruebas pendientes.`;}
@@ -219,7 +219,7 @@ function baseFixPrompt(){return `CORRECCIÓN EDITORIAL DE MATERIALES YA GENERADO
 function fixPrompt(){return adapt(baseFixPrompt())}
 function render(){const u=U(),m=M(),seq=sequence(),sp=specs();if(!seq.includes(u.current))u.current=seq[0];const ix=seq.indexOf(u.current);$('projectTag').textContent=(m.module||'Módulo sin configurar')+' · '+(u.unit||'Unidad sin configurar');$('steps').replaceChildren();seq.forEach((k,i)=>{const b=document.createElement('button');b.className='step'+(k===u.current?' active':'');const no=document.createElement('span');no.className='number';no.textContent=String(i+1).padStart(2,'0');const t=document.createElement('span');t.textContent=sp[k].title;const mark=document.createElement('span');mark.className='mark';mark.textContent=u.marks.includes(k)?'✓ Copiado':u.edits[k]?'Editado':'';b.append(no,t,mark);b.onclick=()=>navigate(k);$('steps').append(b)});$('stepNum').textContent=`PASO ${ix+1} DE ${seq.length}`;$('currentTitle').textContent=sp[u.current].title;$('goal').textContent=sp[u.current].goal;const warnings=[];if(!m.module||!u.unit)warnings.push('Falta identificar módulo o unidad.');if(!u.ra||!u.ce)warnings.push('RA/CE pendientes de contraste.');if(m.identity==='ask')warnings.push('La IA debe preguntar por los activos gráficos y la guía.');else if(!m.approved)warnings.push('La identidad aún no está aprobada. No generar materiales definitivos.');if(u.edits[u.current])warnings.push('Este prompt tiene una edición guardada; no se recompone automáticamente hasta restaurar la plantilla.');$('gate').textContent=warnings.join(' ');$('gate').classList.toggle('hidden',!warnings.length);$('prev').disabled=ix===0;$('next').disabled=ix===seq.length-1;const count=seq.filter(k=>u.marks.includes(k)).length;$('progressText').textContent=`${count} de ${seq.length} prompts copiados`;$('progressBar').style.width=`${count/seq.length*100}%`;if(!editingDirty){lastDraft=promptFor(u.current);$('promptText').value=lastDraft}$('editor').classList.toggle('hidden',!shown);$('discreteText').classList.toggle('hidden',shown);$('show').textContent=shown?'Ocultar texto':'Mostrar texto';}
 function notice(t,bad=false){$('status').textContent=t;$('status').classList.toggle('danger',bad)}
-function safeLeave(){if(typeof coherenceDirty!=='undefined'&&coherenceDirty){if(!confirm('Hay reglas de coherencia sin guardar. ¿Descartarlas?'))return false;fillCoherence();}if(typeof curriculumDirty!=='undefined'&&curriculumDirty){if(!confirm('Hay cambios de ficha curricular sin confirmar. ¿Descartarlos?'))return false;curriculumDirty=false;}if(!editingDirty)return true;if(!confirm('Hay una edición sin guardar. ¿Descartarla?'))return false;editingDirty=false;return true}
+function safeLeave(){if(typeof programmingBusy!=='undefined'&&programmingBusy)return false;if(typeof programmingDirty!=='undefined'&&programmingDirty){if(!confirm('Hay cambios de programación sin guardar. ¿Descartarlos?'))return false;programmingDirty=false;programmingModuleId='';}if(typeof coherenceDirty!=='undefined'&&coherenceDirty){if(!confirm('Hay reglas de coherencia sin guardar. ¿Descartarlas?'))return false;fillCoherence();}if(typeof curriculumDirty!=='undefined'&&curriculumDirty){if(!confirm('Hay cambios de ficha curricular sin confirmar. ¿Descartarlos?'))return false;curriculumDirty=false;}if(!editingDirty)return true;if(!confirm('Hay una edición sin guardar. ¿Descartarla?'))return false;editingDirty=false;return true}
 function navigate(k){if(!safeLeave())return;U().current=k;editingDirty=false;save();render();notice('')}
 function move(d){const s=sequence(),i=s.indexOf(U().current);if(s[i+d])navigate(s[i+d])}
 async function clipboard(text){if(native){try{await native('copy_text',{text});return true}catch(e){return false}}try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(text);return true}}catch(e){}const a=document.createElement('textarea');a.value=text;a.style.cssText='position:fixed;left:-10000px;top:0;opacity:0';document.body.append(a);a.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}a.remove();return ok}
@@ -1140,7 +1140,8 @@ for(const id of ['pfInput','exInput','gbPlan'])$('visual-load-'+id).onclick=()=>
 const workspaceDefinitions=[
  ['home','IN','Inicio','Escritorio y estado de la unidad','PROYECTO'],
  ['library','BI','Biblioteca','Gestiona módulos y unidades guardadas','PROYECTO'],
- ['module','MO','Módulo profesional','Datos, currículo y programación','PROYECTO'],
+ ['module','MO','Módulo profesional','Datos y currículo','PROYECTO'],
+ ['programming','PD','Programación didáctica','Modelo general, normativa y auditoría','PROYECTO'],
  ['unit','UD','Unidad didáctica','RA, CE, contenidos y supuesto profesional','PROYECTO'],
  ['identity','ID','Identidad y originales','Activos gráficos y normas editoriales','PROYECTO'],
  ['materials','SE','Materiales y selección','Elige los recursos y su alcance','PRODUCCIÓN'],
@@ -1167,7 +1168,7 @@ function showWorkspace(key,scroll=true){
  const def=workspaceDefinitions.find(d=>d[0]===key);$('workspaceTitle').textContent=key==='api'&&workMode==='manual'?'Generador manual de materiales':def[2];$('workspaceDescription').textContent=key==='api'&&workMode==='manual'?'Prepara, copia e importa respuestas JSON sin conexión API':def[3];
  if(key==='home')updateWorkspaceSummary();
  if(key==='unit')refreshADGUnit();
- if(key==='module'){renderADGCoverage();refreshEditionPanel();}
+ if(key==='module'){renderADGCoverage();refreshEditionPanel();}if(key==='programming'){refreshProgrammingPanel();refreshProgrammingProfiles();}
  if(key==='grade'){renderRoster();refreshDirectGradeBanks();}
  if(key==='library'){refreshEditionFilter();updateProjectResults();}
  if(key==='production'){refreshProduction();refreshModuleControl();}if(key==='api'){genRefresh();batchRefresh();renderApiLedger();refreshCredentialStatus();}
@@ -1781,7 +1782,7 @@ function makeAutomaticPanel(){
     if(automaticStop||!context())throw Error('Composición detenida.');tell('Componiendo '+x.unit+' · '+t.title+' · '+aud);
     if(t.source==='editorial'&&t.record.doc.sections.flatMap(s=>s.blocks).some(b=>b.kind==='image'&&!Object.hasOwn(images.byName,b.asset)))throw Error('Original gráfico no localizado: '+t.title);
     return prod().renderProductionTask(t,aud,snapshot,images,window,{draft:true});
-   });
+   },adgRecord(snapshot));
    await prodSyncAssets(m,activeKey);const current=await prod().draftModuleReports(m,validateEditorial);
    if(automaticStop||!context()||stamp!==prod().moduleProductionStamp(current))throw Error('Proyecto o originales modificados; ZIP descartado.');
    const ok=await native('export_production',{payload:bytesBase64(pack.bytes),audience:'modulo-borrador'});
@@ -1992,7 +1993,7 @@ function makeEncryptedPanel(){
  };
  return panel;
 }
-function workModeBusy(){return restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy||aiBusy||prodBusy||rvBusy||automaticBusy||catalogueBusy;}
+function workModeBusy(){return programmingBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy||aiBusy||prodBusy||rvBusy||automaticBusy||catalogueBusy;}
 function modeElement(el,kind){if(el)el.dataset.modeOnly=kind;}
 function modeField(id,kind){
  const el=$(id);if(!el)return;modeElement(el,kind);
@@ -2036,6 +2037,125 @@ function openWorkModeChooser(){
  let last='';try{last=localStorage.getItem('fp360-last-work-mode')||'';}catch{}
  $('workModeHint').textContent=(last?'Último modo utilizado: '+(last==='api'?'API':'manual')+'. ':'')+(native?'Las conexiones externas requieren una autorización de envío.':'Vista de navegador: no se realizan peticiones API nativas.');
  d.showModal();(last==='api'?$('workModeApi'):$('workModeManual')).focus();
+}
+let programmingBusy=false,programmingRequest=null,programmingModuleId='',programmingDirty=false;
+function refreshProgrammingPanel(force=false){
+ if(!$('programmingFacts')||!workspaceMounted)return;
+ const m=M(),p=prod().normalizeProgramming(m.programming);
+ if(!force&&programmingModuleId===m.id&&programmingDirty)return;
+ if(!force&&programmingModuleId===m.id){renderLegalSources();return;}
+ programmingModuleId=m.id;programmingDirty=false;
+ for(const [id] of prod().programmingManualFields)$('pg-'+id).value=p.facts[id]||'';
+ for(const [id] of prod().programmingAiFields)$('pg-text-'+id).value=p.narrative[id]||'';
+ $('programmingPrompt').value='';$('programmingResponse').value='';programmingRequest=null;
+ $('programmingStatus').textContent='Datos guardados de '+(m.module||'módulo sin identificar')+'. Repite la auditoría antes de cerrar o exportar.';
+ $('programmingFindings').replaceChildren();$('programmingApprove').disabled=true;renderLegalSources();
+}
+async function refreshProgrammingProfiles(){
+ const e=$('programmingProvider');if(!e)return;const old=e.value;e.replaceChildren();opt(e,'','Selecciona perfil API protegido');
+ if(!native||workMode!=='api')return;
+ try{const profiles=prod().availableApiProfiles(await native('credential_status'));for(const p of profiles)opt(e,p.provider,p.provider+' · '+p.model);e.value=profiles.some(p=>p.provider===old)?old:profiles[0]?.provider||'';}catch(e){notice(String(e),true);}
+}
+function parseLegalPage(page){
+ // Never mount external HTML or execute its scripts. Only plain text and official links.
+ const safe=page.html.replace(/<(script|style|iframe|object|embed|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,'').replace(/<(?:img|link|source|video|audio|iframe|embed|object|base)\b[^>]*>/gi,'');
+ const doc=new DOMParser().parseFromString(safe,'text/html');
+ const title=(doc.querySelector('h1')?.textContent||doc.title||'').replace(/\s+/g,' ').trim().slice(0,500);
+ const body=doc.querySelector('#textoxs')||doc.querySelector('#contenido')||doc.querySelector('main')||doc.querySelector('article')||doc.body;
+ if(!title||!body||/acceso denegado|access denied|página no encontrada|captcha/i.test(title))throw Error('No se pudo identificar el documento oficial: '+page.url);
+ for(const x of body.querySelectorAll('script,style,nav,footer,header,aside,form'))x.remove();
+ const text=body.textContent.replace(/\s+/g,' ').trim(),links=[];
+ for(const a of body.querySelectorAll('a[href]')){
+  let u;try{u=new URL(a.getAttribute('href'),page.url);}catch{continue;}
+  if(u.protocol!=='https:'||u.username||u.password||u.port)continue;
+  if(u.hostname==='boe.es')u.hostname='www.boe.es';
+  if(u.hostname==='gobiernodecanarias.org')u.hostname='www.gobiernodecanarias.org';
+  if(!['www.boe.es','www.gobiernodecanarias.org'].includes(u.hostname))continue;
+  if(!/\/(?:boc\/|buscar\/|diario_boe\/|eli\/)|\.pdf$/i.test(u.pathname))continue;
+  u.hash='';const label=(a.textContent||a.title||'').replace(/\s+/g,' ').trim().slice(0,500);
+  if(label&&u.href.length<=1000)links.push({url:u.href,title:label});
+ }
+ return {url:page.url,title,text,links};
+}
+function renderLegalSources(){
+ const root=$('programmingLegalRows');if(!root)return;root.replaceChildren();const p=prod().normalizeProgramming(M().programming);
+ if(!p.legal){root.append(makeEl('p','muted','Sin consulta normativa guardada.'));return;}
+ root.append(makeEl('p','muted','Última consulta: '+new Date(p.legal.checkedAt).toLocaleString('es-ES')+' · '+(p.legalApproval===p.legal.digest?'Aplicabilidad confirmada por el docente':'Pendiente de contrastar y confirmar')));
+ for(const src of p.legal.sources){
+  const block=makeEl('details'),head=makeEl('summary','',src.title);block.append(head);const a=makeEl('a','','Abrir fuente oficial');a.href=src.url;a.target='_blank';a.rel='noopener noreferrer';block.append(a);
+  for(const l of src.links){const link=makeEl('a','',l.title);link.href=l.url;link.target='_blank';link.rel='noopener noreferrer';const line=makeEl('p');line.append(link);block.append(line);}
+  root.append(block);
+ }
+}
+async function updateLegalSources(m){
+ if(!native)throw Error('Consulta oficial disponible en Windows. No se puede aprobar sin contraste en línea.');
+ const record=adgRecord(m),urls=prod().legalSourceUrls(m,record),pages=[];
+ try{
+  for(let i=0;i<urls.length;i+=4){$('programmingStatus').textContent='Consultando fuentes oficiales '+(i+1)+'–'+Math.min(i+4,urls.length)+' de '+urls.length+'…';
+   const batch=await Promise.all(urls.slice(i,i+4).map(async url=>parseLegalPage(await native('fetch_legal_source',{url}))));pages.push(...batch);}
+  const snap=await prod().makeLegalSnapshot(urls,pages);
+  if(M()!==m||JSON.stringify(urls)!==JSON.stringify(prod().legalSourceUrls(m,adgRecord(m))))throw Error('El proyecto o referencias han cambiado.');
+  const p=prod().normalizeProgramming(m.programming),changed=p.legal?.digest!==snap.digest;
+  m.programming=prod().normalizeProgramming({...p,legal:snap,legalApproval:changed?'':p.legalApproval,review:changed?'':p.review});
+  save();await writeQueue;if(saveFailed)throw Error('No se pudo guardar la consulta normativa.');renderLegalSources();return changed;
+ }catch(e){const p=prod().normalizeProgramming(m.programming);m.programming={...p,legalApproval:'',review:''};save();renderLegalSources();throw e;}
+}
+function makeProgrammingPanel(){
+ const panel=makeEl('div','panel');panel.append(makeEl('h2','','Programación didáctica · modelo general FP'),makeEl('p','muted','Estructura del modelo IES Manuel Martín González. Los datos reales se confirman; la IA redacta los apartados narrativos; los RA/CE, diseños de unidad, instrumentos y pesos proceden de los maestros reales. La auditoría no sustituye la revisión docente ni institucional.'));
+ const facts=makeEl('details');facts.id='programmingFacts';facts.open=true;facts.append(makeEl('summary','','1. Datos que debe confirmar el profesor'));
+ for(const [id,title] of prod().programmingManualFields){const l=makeEl('label','',title),e=makeEl(id==='hours'||id==='lawDate'?'input':'textarea');e.id='pg-'+id;l.htmlFor=e.id;if(id==='lawDate'){e.type='date';e.readOnly=true;}else if(id==='hours'){e.type='number';e.min=1;e.step='any';}else e.rows=3;e.oninput=()=>{programmingDirty=true;$('programmingApprove').disabled=true;};facts.append(l,e);}
+ const saveFacts=makeEl('button','','Guardar datos confirmados');saveFacts.id='programmingSaveFacts';facts.append(saveFacts);panel.append(facts);
+ const legal=makeEl('details');legal.open=true;legal.append(makeEl('summary','','2. Consulta y contraste normativo actualizado'),makeEl('p','muted','FP360 consulta BOE consolidado, portales oficiales de Canarias y referencias BOE/BOC registradas. Examina los enlaces y novedades; las listas son fuentes candidatas, no certificación de aplicabilidad. Incorpora al campo de normativa las disposiciones pertinentes y sus enlaces; si cambian las referencias, vuelve a consultar. No se actualiza automáticamente el texto literal del currículo ni las reglas de evaluación.'));
+ const query=makeEl('button','','Buscar normativa oficial actualizada');query.id='programmingLegalSearch';query.disabled=!native;
+ const confirmLaw=makeEl('button','secondary','Confirmar normativa aplicable y fecha');confirmLaw.id='programmingLegalConfirm';confirmLaw.disabled=!native;
+ const sources=makeEl('div');sources.id='programmingLegalRows';legal.append(query,confirmLaw,sources);panel.append(legal);
+ const narrative=makeEl('details');narrative.open=true;narrative.append(makeEl('summary','','3. Redacción asistida por IA o revisión docente'));
+ const prepare=makeEl('button','secondary','Preparar petición de programación');prepare.id='programmingPrepare';
+ const prompt=makeEl('textarea');prompt.id='programmingPrompt';prompt.rows=5;prompt.readOnly=true;
+ const copy=makeEl('button','secondary','Copiar prompt (modo manual)');copy.id='programmingCopy';modeElement(copy,'manual');
+ const provider=makeEl('select');provider.id='programmingProvider';modeElement(provider,'api');
+ const run=makeEl('button','','Redactar mediante API configurada');run.id='programmingRun';modeElement(run,'api');run.disabled=!native;
+ const response=makeEl('textarea');response.id='programmingResponse';response.rows=5;response.placeholder='Pega la respuesta JSON o revisa la respuesta de la API.';
+ const accept=makeEl('button','secondary','Validar e incorporar respuesta');accept.id='programmingAccept';
+ narrative.append(prepare,prompt,copy,provider,run,response,accept);
+ for(const [id,title] of prod().programmingAiFields){const l=makeEl('label','',title),e=makeEl('textarea');e.id='pg-text-'+id;e.rows=4;l.htmlFor=e.id;e.oninput=()=>{programmingDirty=true;$('programmingApprove').disabled=true;};narrative.append(l,e);}
+ const saveText=makeEl('button','secondary','Guardar redacción revisada por el docente');saveText.id='programmingSaveText';narrative.append(saveText);panel.append(narrative);
+ const audit=makeEl('div','note');audit.append(makeEl('h3','','4. Auditoría final de coherencia'),makeEl('p','muted','Comprueba normativa, literalidad y cobertura curricular, horas, instrumentos, ponderaciones, reglas de calificación, maestros y aprobaciones. Los errores impiden el cierre; revisa las advertencias. Un cambio de contexto, contenido o normativa invalida la aprobación.'));
+ const check=makeEl('button','','Ejecutar auditoría integral');check.id='programmingAudit';
+ const approve=makeEl('button','secondary','Confirmar revisión docente final');approve.id='programmingApprove';approve.disabled=true;
+ const draft=makeEl('button','secondary','Exportar borrador HTML');draft.id='programmingDraft';
+ const final=makeEl('button','','Exportar programación revisada HTML');final.id='programmingFinal';
+ const report=makeEl('button','secondary','Exportar auditoría JSON');report.id='programmingReport';
+ const findings=makeEl('div');findings.id='programmingFindings';const status=makeEl('p','muted');status.id='programmingStatus';
+ const bar=makeEl('div','bar');bar.append(check,approve,draft,final,report);audit.append(bar,status,findings);panel.append(audit);
+ let auditedStamp='';
+ const tell=(text,bad=false)=>{status.textContent=text;status.classList.toggle('danger',bad);};
+ const stored=()=>prod().normalizeProgramming(M().programming);
+ const commit=(next)=>{const m=M(),old=m.programming;m.programming=prod().normalizeProgramming(next);if(edBytes(JSON.stringify(state))>28*1024*1024){m.programming=old;throw Error('Biblioteca superior a 28 MiB.');}programmingDirty=false;save();refreshProgrammingPanel(true);};
+ const collectFacts=()=>Object.fromEntries(prod().programmingManualFields.map(([id])=>[id,$('pg-'+id).value.trim()]));
+ const collectText=()=>Object.fromEntries(prod().programmingAiFields.map(([id])=>[id,$('pg-text-'+id).value.trim()]));
+ const ensureSaved=()=>{if(programmingDirty)throw Error('Guarda los cambios antes de continuar.');};
+ const locked=async fn=>{if(workModeBusy())return;programmingBusy=true;document.body.inert=true;try{await fn();}catch(e){tell(String(e),true);}finally{programmingBusy=false;document.body.inert=false;}};
+ const getContext=()=>prod().programmingPrompt(M(),adgRecord(M()));
+ saveFacts.onclick=()=>{if(workModeBusy())return;try{const p=stored(),f=collectFacts(),changed=p.facts.law!==f.law;commit({...p,facts:f,narrative:collectText(),review:'',legalApproval:changed?'':p.legalApproval});tell('Datos confirmados guardados.');}catch(e){tell(String(e),true);}};
+ query.onclick=()=>locked(async()=>{ensureSaved();const changed=await updateLegalSources(M());tell(changed?'Primera consulta o cambios detectados. Revisa las fuentes y confirma la normativa aplicable.':'Fuentes consultadas sin cambios detectados.');});
+ confirmLaw.onclick=()=>locked(async()=>{ensureSaved();await updateLegalSources(M());const p=stored();if(!p.facts.law)throw Error('Registra primero en el campo normativo las referencias oficiales aplicables.');
+  if(!confirm('He revisado las fuentes oficiales consultadas, sus modificaciones, ámbito y aplicabilidad al curso y título, y he actualizado el marco normativo de la programación. ¿Confirmar?'))return;
+  commit({...p,facts:{...p.facts,lawDate:new Date().toISOString().slice(0,10)},legalApproval:p.legal.digest,review:''});tell('Contraste normativo registrado.');
+ });
+ const prepareCurrent=async()=>{ensureSaved();await updateLegalSources(M());const req=await getContext();programmingRequest={...req,module:M().id};prompt.value=req.prompt;return req;};
+ prepare.onclick=()=>locked(async()=>{await prepareCurrent();tell('Petición preparada con normativa contrastada.');});
+ copy.onclick=()=>locked(async()=>{if(workMode!=='manual')return;await prepareCurrent();if(!confirm('Confirma que el texto no contiene datos personales ni información confidencial. ¿Copiar para una IA externa?'))return;if(!await clipboard(prompt.value))throw Error('No se pudo copiar.');tell('Petición copiada.');});
+ run.onclick=()=>locked(async()=>{if(workMode!=='api'||!native)return;const req=await prepareCurrent();const p=prod().availableApiProfiles(await native('credential_status')).find(x=>x.provider===provider.value);if(!p)throw Error('Configura primero una API accesible.');if(!confirm('Enviar los datos no personales y fuentes contrastadas a '+p.provider+' / '+p.model+'. Esta petición puede generar cargos. ¿Autorizar?'))return;const r=await trackedApiGenerate({...p,apiKey:'',prompt:req.prompt,maxTokens:8192},'generation');response.value=r.text;programmingRequest.provenance={method:'api',provider:p.provider,model:p.model};tell('Respuesta recibida; valida e incorpora el JSON.');});
+ accept.onclick=()=>locked(async()=>{ensureSaved();if(!programmingRequest||programmingRequest.module!==M().id)throw Error('Prepara la petición para el módulo actual.');await updateLegalSources(M());const req=await getContext();if(req.basis!==programmingRequest.basis)throw Error('El contexto ha cambiado: prepara de nuevo la petición.');commit(prod().acceptProgrammingNarrative(response.value,stored(),req.basis,programmingRequest.provenance||{method:'manual'}));tell('Narrativa incorporada; revisa y ejecuta la auditoría.');});
+ saveText.onclick=()=>locked(async()=>{const p=stored(),f=collectFacts(),n=collectText();if(JSON.stringify(f)!==JSON.stringify(Object.fromEntries(prod().programmingManualFields.map(([id])=>[id,p.facts[id]||'']))))throw Error('Guarda primero los datos confirmados.');await updateLegalSources(M());const req=await getContext();commit({...stored(),narrative:n,narrativeBasis:req.basis,provenance:{method:'teacher'},review:''});tell('Redacción docente guardada.');});
+ const inspect=async(fresh=true)=>{ensureSaved();if(fresh)await updateLegalSources(M());const r=await prod().inspectProgramming(M(),adgRecord(M()),validateEditorial);findings.replaceChildren();for(const e of r.errors)findings.append(makeEl('p','danger','ERROR · '+e));for(const w of r.warnings)findings.append(makeEl('p','muted','AVISO · '+w));auditedStamp=r.stamp;approve.disabled=!!r.errors.length;tell(r.errors.length+' errores · '+r.warnings.length+' avisos · '+(r.approved?'Revisión registrada':r.errors.length?'Cierre bloqueado':'Pendiente de revisión docente'),!!r.errors.length);return r;};
+ check.onclick=()=>locked(async()=>{await inspect();});
+ approve.onclick=()=>locked(async()=>{const old=auditedStamp,r=await inspect();if(r.errors.length||r.stamp!==old)throw Error('Auditoría modificada o con errores; revísala antes de confirmar.');if(!confirm('He contrastado la normativa y revisado las advertencias, unidades, materiales y evaluación de esta versión. La confirmación no equivale a aprobación institucional. ¿Confirmar?'))return;commit({...stored(),review:r.stamp});tell('Revisión docente vinculada a esta versión.');});
+ draft.onclick=()=>locked(async()=>{const r=await inspect(false);download('FP360_programacion_BORRADOR.html',prod().programmingHtml({...r,approved:false}),'text/html');});
+ report.onclick=()=>locked(async()=>{const r=await inspect(false);download('FP360_auditoria_programacion_RESERVADO.json',JSON.stringify(r,null,2),'application/json');});
+ final.onclick=()=>locked(async()=>{const r=await inspect();if(!r.approved)throw Error('No se puede exportar como revisada: completa la auditoría y confirma la versión actual.');download('FP360_programacion_REVISADA.html',prod().programmingHtml(r),'text/html');});
+ return panel;
 }
 function mountWorkspace(){
  const main=document.querySelector('main'),settings=$('settings'),right=main.querySelector('section:not(#settings)');
@@ -2103,8 +2223,8 @@ function mountWorkspace(){
  ledgerExport.onclick=()=>{const l=prod().normalizeApiLedger(M().apiLedger);download('FP360_consumo_API_RESERVADO.json',JSON.stringify({schema:'fp360.api.ledger.v1',module:M().module,...l,summary:prod().apiLedgerSummary(l)},null,2),'application/json');};
  const ledgerBar=makeEl('div','bar');ledgerBar.append(saveLimits,saveRate,ledgerExport);const ledgerRows=makeEl('div');ledgerRows.id='apiLedgerRows';ledgerPanel.append(ledgerBar,ledgerRows);
  const adg=mountADGCatalog(module,unit);
- const autoPanel=makeAutomaticPanel(),rosterPanel=makeRosterPanel(),directGradePanel=makeDirectGradePanel(),credentialPanel=makeCredentialPanel(),editionPanel=makeEditionPanel();
- const groups={home:[home],library:[searchPanel,lib],module:[editionPanel,adg.panel,module],unit:[unit,adg.up],identity:[identity],materials:[materials],prompts:[$('timerPanel'),findPanel('steps'),$('currentPanel')],editorial:[$('editorialPanel')],practice:[findPanel('prInput')],production:[autoPanel,control,findPanel('prodRows')],portfolio:[findPanel('pfInput')],exam:[findPanel('exInput')],grade:[rosterPanel,directGradePanel,findPanel('gbPlan')],review:[findPanel('rvSelect')],api:[credentialPanel,ledgerPanel,findPanel('aiPrompt')],security:[safety],help:[$('about'),right.lastElementChild]};
+ const autoPanel=makeAutomaticPanel(),rosterPanel=makeRosterPanel(),directGradePanel=makeDirectGradePanel(),credentialPanel=makeCredentialPanel(),editionPanel=makeEditionPanel(),programmingPanel=makeProgrammingPanel();
+ const groups={home:[home],library:[searchPanel,lib],module:[editionPanel,adg.panel,module],programming:[programmingPanel],unit:[unit,adg.up],identity:[identity],materials:[materials],prompts:[$('timerPanel'),findPanel('steps'),$('currentPanel')],editorial:[$('editorialPanel')],practice:[findPanel('prInput')],production:[autoPanel,control,findPanel('prodRows')],portfolio:[findPanel('pfInput')],exam:[findPanel('exInput')],grade:[rosterPanel,directGradePanel,findPanel('gbPlan')],review:[findPanel('rvSelect')],api:[credentialPanel,ledgerPanel,findPanel('aiPrompt')],security:[safety],help:[$('about'),right.lastElementChild]};
  const nav=makeEl('nav');nav.id='workspaceNav';nav.setAttribute('aria-label','Áreas de trabajo');
  const ns=makeEl('input');ns.type='search';ns.id='navSearch';ns.placeholder='Buscar herramienta…';ns.setAttribute('aria-label','Buscar herramienta');nav.append(ns);
  const content=makeEl('section');content.id='workspaceContent';content.append(strip);
@@ -2137,7 +2257,7 @@ async function runNativeSmoke(){
  if(!native||!await native('native_smoke_enabled'))return;
  try{
   if(!nativeReady||M().id!=='fixture-m'||U().id!=='fixture-u'||M().module!=='FICTICIO'||U().unit!=='FICTICIA')throw Error('La biblioteca sintética no se cargó.');
-  if(document.querySelectorAll('#workspaceNav button[data-view]').length!==17)throw Error('Navegación incompleta.');
+  if(document.querySelectorAll('#workspaceNav button[data-view]').length!==18)throw Error('Navegación incompleta.');
   const beforeMode=JSON.stringify(state);
   showWorkspace('api',false);
   if(getComputedStyle($('aiSend')).display!=='none'||getComputedStyle($('credentialRows').closest('.panel')).display!=='none')throw Error('El modo manual muestra controles API.');
