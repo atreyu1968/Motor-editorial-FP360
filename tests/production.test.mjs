@@ -235,3 +235,16 @@ test('Cobertura curricular: solo cuenta fichas vigentes y textos literales, no c
  assert.equal(catalogueCoverage(m,record).assigned,0);
  assert.equal(catalogueCoverage(m,{...record,raHours:{RA1:20}}).partial,true);
 });
+
+
+test('Anthropic: consumo ordinario y precio especial de caché',async()=>{
+ const base=normalizeApiLedger({limit:3,budget:10,rates:[{provider:'Anthropic',model:'claude-fixture',input:3,output:15}],entries:[]});
+ const req={id:'claude-1',unitId:'u',provider:'Anthropic',model:'claude-fixture',source:'generation',prompt:'Datos ficticios',maxTokens:1024,date:'2026-01-01T00:00:00Z'};
+ const p=await prepareApiEntry(base,req);
+ const full=settleApiEntry(p.next,req.id,{inputTokens:1000,outputTokens:1000,totalTokens:2000,specialPricing:false},p.rate);
+ assert.ok(Math.abs(apiLedgerSummary(full).knownCost-0.018)<1e-10);
+ const q=await prepareApiEntry(full,{...req,id:'claude-2',source:'review'});
+ const cached=settleApiEntry(q.next,'claude-2',{inputTokens:3000,outputTokens:1000,totalTokens:4000,specialPricing:true},q.rate);
+ assert.equal(cached.entries[1].cost,null);assert.equal(apiLedgerSummary(cached).unknown,1);
+ assert.equal(apiLedgerSummary(cached).total,6000);
+});
