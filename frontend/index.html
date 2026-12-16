@@ -1766,12 +1766,20 @@ async function portableAction(merge){
   }
   const p=await native('inspect_restore',{password:consumePortablePassword()});if(!p){notice('Importación cancelada.');return;}
   const incoming=normalize(JSON.parse(p.payload)),ids=new Set(state.modules.flatMap(m=>[m.id,...m.units.map(u=>u.id)]));
-  if(incoming.modules.some(m=>ids.has(m.id)||m.units.some(u=>ids.has(u.id))))throw Error('Ya existe un módulo o unidad de este archivo. No se sobrescribe.');
-  if(!confirm('Incorporar '+p.modules+' módulos, '+p.units+' unidades, '+p.materials+' versiones, '+p.gradeRecords+' registros de evaluación y '+p.assets+' originales. Los proyectos actuales se conservan. Se crea una copia de seguridad previa. ¿Continuar?'))return;
+  if(merge==='update'){
+   if(incoming.modules.length!==1)throw Error('La actualización requiere una copia de un solo módulo.');
+   const imported=incoming.modules[0],local=state.modules.find(m=>m.id===imported.id);
+   if(!local||local.code!==imported.code||local.cycle!==imported.cycle||local.module!==imported.module)throw Error('No existe una edición local compatible con el identificador de la copia.');
+   if(!confirm('ACTUALIZAR SOLO '+local.module+editionSuffix(local)+'\n\nLocal: '+(local.gradeBook.plan?.students.length||0)+' alumnos / '+local.gradeBook.records.length+' registros.\nCopia: '+(imported.gradeBook.plan?.students.length||0)+' alumnos / '+imported.gradeBook.records.length+' registros.\n\nSe sustituye la edición local completa, incluidas sus calificaciones y originales; NO se fusionan cambios. Los demás módulos no se modifican. Se conservará una copia completa anterior. ¿Continuar?'))return;
+   if(!confirm('Confirma que esta es la copia que deseas conservar como edición activa. Los cambios locales que falten en ella solo quedarán en la copia de seguridad. ¿Actualizar?'))return;
+  }else{
+   if(incoming.modules.some(m=>ids.has(m.id)||m.units.some(u=>ids.has(u.id))))throw Error('Ya existe un módulo o unidad de este archivo. Utiliza Actualizar edición existente si quieres sustituir solo esa edición.');
+   if(!confirm('Incorporar '+p.modules+' módulos, '+p.units+' unidades, '+p.materials+' versiones, '+p.gradeRecords+' registros de evaluación y '+p.assets+' originales. Los proyectos actuales se conservan. Se crea una copia de seguridad previa. ¿Continuar?'))return;
+  }
   attemptedMerge=true;nativeReady=false;
-  const r=await native('apply_merge',{token:p.token,expected});committed=true;
+  const r=await native(merge==='update'?'apply_edition_update':'apply_merge',{token:p.token,expected});committed=true;
   state=normalize(JSON.parse(r.payload));nativeReady=true;saveFailed=false;fill();await writeQueue;
-  notice('Módulos incorporados. Copia anterior: '+r.previous+(saveFailed?' · Revisa el guardado.':''),saveFailed);
+  notice((merge==='update'?'Edición actualizada. ':'Módulos incorporados. ')+'Copia anterior: '+r.previous+(saveFailed?' · Revisa el guardado.':''),saveFailed);
  }catch(e){if(committed){nativeReady=false;notice('Importación aplicada; reinicia FP360 para actualizar la interfaz: '+String(e),true);}else{if(attemptedMerge){try{const current=await native('load_library');nativeReady=current!==null&&JSON.stringify(normalize(JSON.parse(current)))===JSON.stringify(state)}catch{nativeReady=false}}notice(String(e),true);}}
  finally{try{await native('cancel_restore')}catch{}restoreBusy=false;document.body.inert=false;}
 }
@@ -1915,7 +1923,7 @@ function mountWorkspace(){
  const dbBar=makeEl('div','bar');backupButton.textContent='Exportar biblioteca completa (SQLite)';restoreButton.textContent='Restaurar / sustituir biblioteca';dbBar.append(backupButton,restoreButton);safety.append(dbBar);
  const portable=makeEl('div','note');portable.append(makeEl('h3','','Trasladar proyectos a otra instalación'),makeEl('p','muted','Exporta un módulo con originales y maestros, o incorpora módulos de otra copia sin sustituir la biblioteca. Las claves API no viajan. Los archivos son reservados; guarda las copias en almacenamiento seguro.'));
  const evalLabel=makeEl('label'),includeEval=makeEl('input');includeEval.type='checkbox';includeEval.id='portableEvaluation';evalLabel.append(includeEval,document.createTextNode(' Incluir alumnado, calificaciones e historial de consumo (solo traslado privado)'));portable.append(evalLabel);
- const exportModule=makeEl('button','','Exportar módulo activo'),mergeModule=makeEl('button','secondary','Incorporar módulos de otra instalación');exportModule.id='portableExport';mergeModule.id='portableImport';exportModule.disabled=mergeModule.disabled=!native;exportModule.onclick=()=>portableAction(false);mergeModule.onclick=()=>portableAction(true);const portableBar=makeEl('div','bar');portableBar.append(exportModule,mergeModule);portable.append(portableBar);safety.append(portable,makeEncryptedPanel(),makeBackupPanel());
+ const exportModule=makeEl('button','','Exportar módulo activo'),mergeModule=makeEl('button','secondary','Incorporar módulos de otra instalación');exportModule.id='portableExport';mergeModule.id='portableImport';exportModule.disabled=mergeModule.disabled=!native;exportModule.onclick=()=>portableAction(false);mergeModule.onclick=()=>portableAction(true);const portableBar=makeEl('div','bar');const updateEdition=makeEl('button','secondary','Actualizar edición existente desde una copia');updateEdition.id='portableUpdate';updateEdition.disabled=!native;updateEdition.onclick=()=>portableAction('update');portableBar.append(exportModule,mergeModule,updateEdition);portable.append(portableBar);safety.append(portable,makeEncryptedPanel(),makeBackupPanel());
  if(!native){backupButton.disabled=true;restoreButton.disabled=true;safety.append(makeEl('p','note warn','Modo navegador: la copia y restauración SQLite requieren la aplicación Windows.'))}
  const jsonBar=makeEl('div','bar');jsonBar.style.marginTop='12px';jsonBar.append($('exportProject'),$('importProject'),$('importFile'));safety.append(jsonBar);
  const strip=makeEl('div');strip.id='projectStrip';const ctx=makeEl('div','context-grid');
