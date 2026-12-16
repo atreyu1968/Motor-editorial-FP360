@@ -186,6 +186,19 @@ try{
  assert.equal(await page.locator('#moduleTeacher').isDisabled(),true);
  await page.screenshot({path:path.join(out,'control-modulo.png'),fullPage:true});
  checks.push('Control del módulo: todas las unidades, navegación, informe reservado e inmutabilidad');
+ await page.locator('#modulePlanBatch').locator('..').locator('summary').click();
+ await page.locator('#modulePlanBatch').fill('10');
+ await page.locator('#modulePlanBatch').dispatchEvent('change');
+ await page.waitForFunction(()=>!document.getElementById('modulePlanExport').disabled);
+ assert.equal(await page.locator('#modulePlanRows [data-plan-unit]').count(),controlModule.units.length);
+ assert.match(await page.locator('#modulePlanSummary').innerText(),/Peticiones iniciales estimadas/);
+ const plannedDownload=page.waitForEvent('download');await page.locator('#modulePlanExport').click();
+ const plannedFile=await plannedDownload;
+ const plannedReport=JSON.parse(await fs.readFile(await plannedFile.path(),'utf8'));
+ assert.equal(plannedReport.schema,'fp360.module.plan.v1');assert.equal(plannedReport.batchSize,10);
+ assert.equal(plannedReport.units.length,controlModule.units.length);
+ checks.push('Plan de producción: previsión editable y exportación reservada');
+
  const expectedStep=await page.evaluate(async()=>window.FP360PRODUCTION.nextModuleAction(M(),await window.FP360PRODUCTION.inspectModuleProduction(M(),validateEditorial)));
  if(['context','selection','identity'].includes(expectedStep.kind)){
   await page.waitForFunction(()=>!document.getElementById('moduleNext').disabled);
