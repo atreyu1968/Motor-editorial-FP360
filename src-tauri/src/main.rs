@@ -69,7 +69,7 @@ fn open_provider(provider: String) -> R<()> { open::that(provider_url(&provider)
 #[tauri::command]
 async fn export_text(name: String, content: String) -> R<bool> {
     if content.len() > MAX_BYTES { return Err("Archivo demasiado grande.".into()); }
-    if !matches!(name.as_str(), "FP360_biblioteca_proyectos.json" | "FP360_prompts.txt" | "FP360_correccion_editorial.txt" | "FP360_documento_editorial.json" | "FP360_auditoria_coherencia_RESERVADO.json") {
+    if !matches!(name.as_str(), "FP360_biblioteca_proyectos.json" | "FP360_prompts.txt" | "FP360_correccion_editorial.txt" | "FP360_documento_editorial.json" | "FP360_auditoria_coherencia_RESERVADO.json" | "FP360-control-modulo-RESERVADO.json") {
         return Err("Nombre no permitido.".into());
     }
     let path = rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await;
@@ -299,7 +299,7 @@ async fn export_gradebook(name:String,content:String)->R<bool>{
 #[tauri::command]
 async fn export_production(payload:String,audience:String)->R<bool>{
     use base64::{Engine as _,engine::general_purpose::STANDARD};
-    let name=match audience.as_str(){"alumnado"=>"FP360_unidad_ALUMNADO.zip","profesorado"=>"FP360_unidad_PROFESORADO_RESERVADO.zip",_=>return Err("Destinatario no válido.".into())};
+    let name=match audience.as_str(){"alumnado"=>"FP360_unidad_ALUMNADO.zip","profesorado"=>"FP360_unidad_PROFESORADO_RESERVADO.zip","modulo-alumnado"=>"FP360_modulo_ALUMNADO.zip","modulo-profesorado"=>"FP360_modulo_PROFESORADO_RESERVADO.zip",_=>return Err("Destinatario no válido.".into())};
     if payload.len()>64*1024*1024{return Err("Archivo demasiado grande.".into());}
     let bytes=STANDARD.decode(payload).map_err(err)?;
     if bytes.len()>48*1024*1024||!bytes.starts_with(b"PK\x03\x04"){return Err("ZIP no válido o demasiado grande.".into());}
