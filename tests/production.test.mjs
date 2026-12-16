@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import {createBatch} from '../editorial/visual.mjs';
-import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction,parseAuditRules,formatAuditRules,inspectModuleProduction,moduleProductionStamp,buildModuleZip,nextModuleAction,planModuleProduction,normalizeApiLedger,apiLedgerSummary,prepareApiEntry,settleApiEntry} from '../editorial/production.mjs';
+import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction,parseAuditRules,formatAuditRules,inspectModuleProduction,moduleProductionStamp,buildModuleZip,nextModuleAction,planModuleProduction,normalizeApiLedger,apiLedgerSummary,prepareApiEntry,settleApiEntry,catalogueCoverage} from '../editorial/production.mjs';
 const mk=()=>{
  const m={id:'m',module:'M',sources:'Fuente contrastada',approved:true,identity:'existing',assetInventory:'Activos v1'};
  const doc=type=>({module:'M',unit:'U',type,title:type,criteria:[{id:'a',text:'CE literal'}],sections:[{criteria:['a'],blocks:[]}]});
@@ -219,4 +219,19 @@ test('Consumo API: no estima categorías incompletas ni confunde coste desconoci
  await assert.rejects(()=>prepareApiEntry(full,{...req,id:'r3'}),/Umbral/);
  assert.equal(normalizeApiLedger(undefined).entries.length,0);
  assert.throws(()=>normalizeApiLedger({...base,limit:-1}),/inválido/);
+});
+
+
+test('Cobertura curricular: solo cuenta fichas vigentes y textos literales, no confunde repetición con cobertura',()=>{
+ const record={code:'0441',title:'Técnica Contable',hoursAnnual:96,outcomes:[{id:'RA1',text:'Resultado literal',criteria:[{id:'RA1.a',text:'Criterio A'},{id:'RA1.b',text:'Criterio B'},{id:'RA1.c',text:'Criterio C'}]}]};
+ const m={module:'Técnica Contable',sources:'Fuente oficial',units:[]};
+ const unit=(id,criteria,hours)=>{const outcomes=[{id:'RA1',text:'Resultado literal',criteria}];return {id,unit:id,hours,curriculum:{module:m.module,source:m.sources,outcomes},ra:'RA1 · Resultado literal',ce:criteria.map(c=>c.id+' · '+c.text).join('\n')};};
+ m.units=[unit('u1',[record.outcomes[0].criteria[0]],20),unit('u2',[record.outcomes[0].criteria[0],record.outcomes[0].criteria[1]],30),unit('u3',[{id:'RA1.c',text:'Alterado'}],10),{id:'u4',unit:'Sin ficha',hours:''}];
+ const before=JSON.stringify(m),r=catalogueCoverage(m,record);
+ assert.equal(r.total,3);assert.equal(r.assigned,2);assert.equal(r.unassigned,1);assert.equal(r.repeated,1);assert.equal(r.hours,60);assert.equal(r.issues.length,2);
+ assert.equal(r.ras[0].criteria[0].units.length,2);
+ assert.equal(JSON.stringify(m),before);
+ m.sources='Nueva fuente';
+ assert.equal(catalogueCoverage(m,record).assigned,0);
+ assert.equal(catalogueCoverage(m,{...record,raHours:{RA1:20}}).partial,true);
 });
