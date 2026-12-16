@@ -106,11 +106,21 @@ fn apply(c:&mut Connection,stage:&Stage,dir:&Path,expected:Option<&str>)->R<Path
  Ok(saved)
 }
 #[tauri::command]
-pub async fn inspect_restore(app:tauri::AppHandle,state:tauri::State<'_,RestoreState>)->R<Option<Preview>>{
+pub async fn inspect_restore(app:tauri::AppHandle,state:tauri::State<'_,RestoreState>,password:Option<String>)->R<Option<Preview>>{
  {state.0.lock().map_err(err)?.take();}
- let Some(file)=rfd::AsyncFileDialog::new().add_filter("Copia FP360 SQLite",&["sqlite3"]).pick_file().await else{return Ok(None)};
+ let secret=zeroize::Zeroizing::new(password.unwrap_or_default());
+ let Some(file)=rfd::AsyncFileDialog::new().add_filter("Copia FP360",&["sqlite3","fp360"]).pick_file().await else{return Ok(None)};
  let dir=app.path().app_data_dir().map_err(err)?.join("recovery");
- let staged=stage(file.path(),&dir)?;
+ let staged=if super::encrypted::is_encrypted(file.path())?{
+  if secret.is_empty(){return Err("Archivo cifrado: introduce la contraseña de la copia antes de seleccionarlo.".into());}
+  std::fs::create_dir_all(&dir).map_err(err)?;
+  let mut plain=tempfile::Builder::new().prefix("decrypt-").suffix(".sqlite3").tempfile_in(&dir).map_err(err)?;
+  super::encrypted::decrypt_file(file.path(),plain.as_file_mut(),&secret)?;
+  let path=plain.into_temp_path();stage(&path,&dir)?
+ }else{
+  if !secret.is_empty(){return Err("El archivo seleccionado no es una copia cifrada FP360.".into());}
+  stage(file.path(),&dir)?
+ };
  let preview=staged.preview.clone();*state.0.lock().map_err(err)?=Some(staged);Ok(Some(preview))
 }
 #[tauri::command]
@@ -126,7 +136,7 @@ pub fn apply_restore(app:tauri::AppHandle,state:tauri::State<'_,RestoreState>,to
 }
 // A portable module uses the same validated schema as a full backup. Credentials
 // are in a different, DPAPI-protected directory and cannot enter this transfer.
-fn export_module_to(c:&Connection,module_id:&str,include_evaluation:bool,target:&Path)->R<()>{
+pub(crate) fn export_module_to(c:&Connection,module_id:&str,include_evaluation:bool,target:&Path)->R<()>{
  if target.exists(){return Err("Elige otro nombre: no se sobrescriben archivos.".into())}
  let tx=c.unchecked_transaction().map_err(err)?;
  let raw=super::load(&tx)?.ok_or("Biblioteca vacía.")?;
