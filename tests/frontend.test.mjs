@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {normalizeBook} from '../editorial/gradebook.mjs';
-import {normalizeProduction,normalizeAuditRules} from '../editorial/production.mjs';
+import {normalizeProduction,normalizeAuditRules,normalizeApiLedger} from '../editorial/production.mjs';
 const html=fs.readFileSync(new URL('../frontend/index.html',import.meta.url),'utf8');
 const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
 test('JavaScript compila',()=>{new vm.Script(script)});
 test('Motor de composición y aislamiento',()=>{
  const cut=script.indexOf('for(const f of [...mFields,...uFields]){$(f).addEventListener');
  assert.ok(cut>0);
- const c=vm.createContext({TextEncoder,window:{FP360GRADE:{normalizeBook},FP360PRODUCTION:{normalizeProduction,normalizeAuditRules}},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
+ const c=vm.createContext({TextEncoder,window:{FP360GRADE:{normalizeBook},FP360PRODUCTION:{normalizeProduction,normalizeAuditRules,normalizeApiLedger}},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
  vm.runInContext(script.slice(0,cut),c);
  const run=s=>vm.runInContext(s,c);
  assert.equal(run("provider()"),"ChatGPT");
@@ -31,7 +31,7 @@ test('Motor de composición y aislamiento',()=>{
 
 test('Inventario activo y revocación de aprobación',()=>{
  const cut=script.indexOf('for(const f of [...mFields,...uFields]){$(f).addEventListener');
- const c=vm.createContext({TextEncoder,window:{FP360GRADE:{normalizeBook},FP360PRODUCTION:{normalizeProduction,normalizeAuditRules}},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
+ const c=vm.createContext({TextEncoder,window:{FP360GRADE:{normalizeBook},FP360PRODUCTION:{normalizeProduction,normalizeAuditRules,normalizeApiLedger}},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
  vm.runInContext(script.slice(0,cut),c);const run=s=>vm.runInContext(s,c);
  run("M().approved=true; const a={role:'cover',name:'portada.png',version:2,sha256:'abc',active:true}; const old={...a,name:'antigua.png',active:false};");
  assert.ok(run("acceptAssetInventory(M(),[a,old])"));assert.equal(run("M().approved"),false);
@@ -42,7 +42,7 @@ test('Inventario activo y revocación de aprobación',()=>{
 
 const editorialVM=()=>{
  const cut=script.indexOf('for(const f of [...mFields,...uFields]){$(f).addEventListener');
- const c=vm.createContext({TextEncoder,window:{FP360GRADE:{normalizeBook},FP360PRODUCTION:{normalizeProduction,normalizeAuditRules}},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
+ const c=vm.createContext({TextEncoder,window:{FP360GRADE:{normalizeBook},FP360PRODUCTION:{normalizeProduction,normalizeAuditRules,normalizeApiLedger}},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
  vm.runInContext(script.slice(0,cut),c);return (s)=>vm.runInContext(s,c);
 };
 const fixture={schema:'fp360.editorial.v1',type:'manual',audience:'alumnado',module:'Módulo A',unit:'UT1',title:'Manual de prueba',criteria:[{id:'RA1.a',text:'Identificar recursos.'}],sections:[{title:'Introducción',criteria:['RA1.a'],blocks:[{kind:'paragraph',text:'Texto'},{kind:'list',items:['Uno']},{kind:'table',headers:['A','B'],rows:[['1','2']]},{kind:'callout',title:'Atención',text:'Ejemplo'},{kind:'image',asset:'portada.png',alt:'Portada del módulo',caption:''}]}]};
