@@ -61,7 +61,7 @@ TITLE=re.compile(r"^M[oó]dulo profesional\s*:\s*(.+?)\.?$",re.I)
 RA=re.compile(r"^(\d{1,2})(?:\.|(?=\s))\s*(.+)")
 CE=re.compile(r"^([a-zñ])\)\s*(.+)",re.I)
 RA_HEADER=re.compile(r"^Resultados de aprendizaje y criterios de evaluaci[oó]n[.:]?$",re.I)
-CE_HEADER=re.compile(r"\s*Criterios de evaluaci[oó]n\s*:\s*$",re.I)
+CE_HEADER=re.compile(r"\s*Criterios de evaluaci[oó]n\s*[.:]?\s*$",re.I)
 STOP=re.compile(r"^(?:CURR[IÍ]CULO B[AÁ]SICO DEL M[ÓO]DULO|\d{1,2}\.\s+.+\(\d{4}\)\.?$|Duraci[oó]n\s*:|Contenidos(?:\s+b[aá]sicos)?\s*[:.]?$|Orientaciones pedag[oó]gicas|M[oó]dulo profesional\s*:|Equivalencia en cr[eé]ditos|ANEXO\b|Espacios y equipamientos)",re.I)
 def parse_module(rows,code):
  if code=="PSL":
