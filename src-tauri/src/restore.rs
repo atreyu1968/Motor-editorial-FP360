@@ -283,6 +283,23 @@ mod tests{
   assert_eq!(super::super::load(&live).unwrap().as_deref(),Some(result.as_str()));
   assert!(export_module_to(&origin,"m",true,&private).is_err());
  }
+ #[test]fn fork_academic_edition_preserves_source_and_graphic_versions(){
+  let mut c=database(Path::new(":memory:")).unwrap();
+  let old=serde_json::json!({"version":1,"modules":[{"id":"m","code":"0441","cycle":"GA","module":"TEB","units":[{"id":"u"}],"gradeBook":{"records":[{"id":"grade"}]}}],"mid":"m","uid":"u"}).to_string();
+  super::super::store(&c,&old).unwrap();
+  super::super::add_original(&mut c,"m","cover","cover.png",b"old").unwrap();
+  super::super::add_original(&mut c,"m","cover","cover.png",b"new").unwrap();
+  let new=serde_json::json!({"id":"m2","code":"0441","cycle":"GA","module":"TEB","edition":{"parent":"m","lineage":"m","academicYear":"2027/2028","label":"A"},"units":[{"id":"u2","batch":null,"production":{"reviews":{},"contextReview":""}}],"gradeBook":{"plan":null,"records":[]},"apiLedger":{"entries":[]}});
+  let result=fork_edition(&mut c,"m",&new,true,&old).unwrap();
+  let j:serde_json::Value=serde_json::from_str(&result).unwrap();
+  assert_eq!(j["modules"][0]["gradeBook"]["records"][0]["id"],"grade");
+  assert_eq!(j["modules"][1]["id"],"m2");assert_eq!(j["mid"],"m2");
+  assert_eq!(super::super::assets(&c,"m").unwrap().len(),2);
+  assert_eq!(super::super::assets(&c,"m2").unwrap().len(),2);
+  let mut bad=new.clone();bad["id"]="m3".into();bad["units"][0]["id"]="u3".into();bad["gradeBook"]["records"]=serde_json::json!([{"id":"forbidden"}]);
+  assert!(fork_edition(&mut c,"m",&bad,true,&result).is_err());
+  assert_eq!(super::super::load(&c).unwrap().as_deref(),Some(result.as_str()));
+ }
  #[test]fn reject_corrupt_or_unexpected_schema(){
   let dir=tempfile::tempdir().unwrap();let p=dir.path().join("bad.sqlite3");
   let mut c=database(&p).unwrap();super::super::store(&c,&payload("Test")).unwrap();super::super::add_original(&mut c,"m","cover","a.png",b"image").unwrap();
