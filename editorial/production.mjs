@@ -665,7 +665,7 @@ export function forkModuleEdition(source,options,newId){
  }
  const plan=options.plan&&m.gradeBook?.plan?{...m.gradeBook.plan,students:[]}:null;
  m.gradeBook={plan,records:[]};if(plan)validatePlanForModule(plan,m);
- if(m.programming){m.programming=normalizeProgramming(m.programming);for(const field of ['group','sessions','feoe','lawDate'])delete m.programming.facts[field];m.programming.review='';m.programming.narrativeBasis='';}
+ if(m.programming){m.programming=normalizeProgramming(m.programming);for(const field of ['group','sessions','feoe','lawDate'])delete m.programming.facts[field];m.programming.review='';m.programming.narrativeBasis='';m.programming.legalApproval='';}
  m.apiLedger={limit:0,budget:0,rates:[],entries:[]};
  return m;
 }
@@ -827,24 +827,25 @@ export const programmingAiFields=[
  ['principles','Principios básicos de la programación'],['context','Influencia del entorno en la enseñanza-aprendizaje'],['methodPrinciples','Principios de la metodología'],['method','Estructura de la metodología'],['interdisciplinary','Interdisciplinariedad y coordinación'],['diversity','Atención a la diversidad e inclusión']
 ];
 export function normalizeProgramming(raw){
- if(raw==null)return {schema:'fp360.programming.v1',facts:{},narrative:{},narrativeBasis:'',provenance:null,review:''};
+ if(raw==null)return {schema:'fp360.programming.v1',facts:{},narrative:{},narrativeBasis:'',provenance:null,review:'',legal:null,legalApproval:''};
  if(raw.schema!=='fp360.programming.v1')throw Error('Modelo de programación no compatible.');
  const safe=(v,max)=>{if(typeof v!=='string'||v.length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v))throw Error('Texto de programación no válido.');return v.trim();};
  const fields=(v,allowed,max)=>{if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!allowed.some(([id])=>id===k)))throw Error('Campos de programación no admitidos.');return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,safe(x,max)]));};
  const facts=fields(raw.facts||{},programmingManualFields,16000),narrative=fields(raw.narrative||{},programmingAiFields,12000);
  const digest=x=>{if(typeof x!=='string'||(x&&!/^[a-f0-9]{64}$/.test(x)))throw Error('Huella de programación inválida.');return x;};
  let provenance=null;if(raw.provenance){const p=raw.provenance;if(!['manual','api','teacher'].includes(p.method))throw Error('Procedencia inválida.');provenance={method:p.method,provider:safe(p.provider||'',100),model:safe(p.model||'',100)};}
- return {schema:raw.schema,facts,narrative,narrativeBasis:digest(raw.narrativeBasis||''),provenance,review:digest(raw.review||'')};
+ return {schema:raw.schema,facts,narrative,narrativeBasis:digest(raw.narrativeBasis||''),provenance,review:digest(raw.review||''),legal:normalizeLegalSnapshot(raw.legal),legalApproval:digest(raw.legalApproval||'')};
 }
 export function programmingContext(m,record){
  const p=normalizeProgramming(m.programming);
  // Deliberately omit students, grades, delivery records, credentials, API ledger.
  const plan=m.gradeBook?.plan;
  const evaluation=plan?{schema:plan.schema,module:plan.module,students:[],rules:structuredClone(plan.rules),outcomes:structuredClone(plan.outcomes)}:null;
- return {module:String(m.module||''),code:String(m.code||''),family:String(m.family||''),cycle:String(m.cycle||''),year:String(m.year||''),territory:String(m.territory||''),edition:m.edition?.academicYear||'',editionLabel:m.edition?.label||'',sources:String(m.sources||''),facts:p.facts,official:record?structuredClone(record):null,units:m.units.map(u=>({id:u.id,title:u.unit,hours:u.hours,contents:u.contents,scenario:u.scenario,curriculum:u.curriculum,selected:u.selected,choices:u.production?.choices||{}})),evaluation};
+ return {module:String(m.module||''),code:String(m.code||''),family:String(m.family||''),cycle:String(m.cycle||''),year:String(m.year||''),territory:String(m.territory||''),edition:m.edition?.academicYear||'',editionLabel:m.edition?.label||'',sources:String(m.sources||''),facts:p.facts,legal:p.legal?{digest:p.legal.digest,sources:p.legal.sources}:null,official:record?structuredClone(record):null,units:m.units.map(u=>({id:u.id,title:u.unit,hours:u.hours,contents:u.contents,scenario:u.scenario,curriculum:u.curriculum,selected:u.selected,choices:u.production?.choices||{}})),evaluation};
 }
 export async function programmingPrompt(m,record){
  const ctx=programmingContext(m,record),basis=await hash(ctx);
+ const p=normalizeProgramming(m.programming);if(!p.legal||p.legalApproval!==p.legal.digest||!legalFresh(p.legal)||JSON.stringify(p.legal.sources.map(x=>x.url))!==JSON.stringify(legalSourceUrls(m,record)))throw Error('Consulta y confirma la normativa actualizada antes de redactar.');
  if(!ctx.module||!ctx.sources||!ctx.units.length)throw Error('Completa módulo, fuentes y unidades.');
  const missing=programmingManualFields.filter(([id])=>!ctx.facts[id]).map(([,label])=>label);
  if(missing.length)throw Error('Completa datos manuales: '+missing.join('; '));
@@ -870,6 +871,8 @@ export async function inspectProgramming(m,record,validateEditorial){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||date>today)errors.push('Fecha de contraste normativo inválida o futura.');
  else if(Date.now()-Date.parse(date)>366*86400000)errors.push('Revisa nuevamente la normativa: comprobación superior a un año.');
  if(!/https?:\/\//i.test(p.facts.law||''))errors.push('Registra enlaces oficiales de la normativa comprobada.');
+ if(!p.legal||!legalFresh(p.legal)||p.legalApproval!==p.legal.digest||JSON.stringify(p.legal.sources.map(x=>x.url))!==JSON.stringify(legalSourceUrls(m,record)))errors.push('Consulta normativa oficial actual o confirmación de aplicabilidad pendiente.');
+ if(!record?.source)warnings.push('No consta una referencia específica del título en el catálogo.');
  if(!record)errors.push('Falta el currículo completo de referencia; importa o selecciona un catálogo antes de cerrar.');
  else {
   const c=catalogueCoverage(m,record);
@@ -921,10 +924,43 @@ export function programmingHtml(report){
  const rules=c.evaluation?.rules;
  const grading=rules?table(['Regla de calificación','Valor'],[['Mínimo del módulo (%)',rules.moduleMin],['Mínimo por RA (%)',rules.raMin],['Mínimo por CE (%)',rules.ceMin],['Porcentaje de CE exigido (%)',rules.requiredCEPercent],['Exige todos los RA superados',rules.requireAllRA?'Sí':'No'],['Recuperación',rules.recovery==='best'?'Mejor resultado':'Último resultado']])+table(['RA','Peso RA (%)','CE','Peso en RA (%)','Peso en módulo (%)','Unidad / instrumento / peso en CE (%)'],c.evaluation.outcomes.flatMap(r=>r.criteria.map(q=>[r.id,pct(r.weight),q.id,pct(q.weight),pct(r.weight*q.weight/100),q.slots.map(s=>s.unit+' / '+instrument(s.kind)+' / '+pct(s.weight)).join('; ')]))):para('');
  return '<!doctype html><html lang="es"><meta charset="utf-8"><title>Programación didáctica</title><style>body{font:11pt/1.5 system-ui,sans-serif;max-width:900px;margin:36px auto;padding:24px;color:#18364c}h1,h2,h3{break-after:avoid}h2{border-bottom:2px solid #007f83;margin-top:2em}table{width:100%;border-collapse:collapse;table-layout:fixed;margin:1em 0}td,th{border:1px solid #bacbd4;padding:8px;overflow-wrap:anywhere;vertical-align:top}th{background:#e8f1f3}tr{break-inside:avoid}@media print{body{margin:0;padding:0;max-width:none}@page{margin:20mm}}</style><body><h1>Programación didáctica · '+e(c.module)+'</h1>'+para(c.code+' · '+c.cycle+' · '+c.edition+' · '+f.centre+' · '+f.teacher)+para(report.approved?'Revisión docente registrada (no equivale a aprobación institucional).':'BORRADOR — pendiente de revisión docente')+
- section('1. Justificación teórica',sub('1.1 Marco normativo',f.law)+'<p>Contraste: '+e(f.lawDate)+'</p>'+sub('1.2 Principios básicos',n.principles))+
+ section('1. Justificación teórica',sub('1.1 Marco normativo',f.law)+'<p>Contraste: '+e(f.lawDate)+'</p>'+table(['Fuente oficial consultada','Referencia','Huella del contenido'],(c.legal?.sources||[]).map(x=>[x.title,x.url,x.digest]))+sub('1.2 Principios básicos',n.principles))+
  section('2. Contextualización en el entorno de aprendizaje',sub('2.1 Características del centro',f.studies)+sub('Proyecto educativo',f.project)+sub('2.2 Características del alumnado',f.group)+sub('2.3 Influencia del entorno',f.environment)+para(n.context))+
  section('3. Módulo profesional',sub('3.1 Datos identificativos',c.family+' · '+c.cycle+' · '+c.code+' · '+c.module+' · '+c.year+' · '+f.hours+' horas · '+f.weekly)+sub('3.2 Competencias y cualificaciones profesionales',f.competences)+sub('3.3 Objetivos del título y módulo',f.objectives)+'<h3>3.4 Resultados de aprendizaje y criterios de evaluación</h3>'+table(['RA','Texto literal','CE','Texto literal'],(c.official?.outcomes||[]).flatMap(r=>r.criteria.map(q=>[r.id,r.text,q.id,q.text])))+'<h3>3.5 Contenidos</h3>'+para((c.official?.contents||[]).join('\n'))+'<h3>3.6 Distribución y diseño de unidades didácticas</h3>'+table(['Unidad','Horas','RA / CE'],report.units.map(u=>[u.title,u.hours,(u.curriculum?.outcomes||[]).map(r=>r.id+': '+r.criteria.map(q=>q.id).join(', ')).join('; ')]))+report.units.map(u=>'<h3>'+e(u.title)+'</h3>'+sub('Contenidos',u.contents)+sub('Supuesto profesional',u.scenario)+design(u.design)).join(''))+
  section('4. Metodología',sub('4.1 Principios',n.methodPrinciples)+sub('4.2 Estructura',n.method)+sub('4.3 Interdisciplinariedad',n.interdisciplinary)+sub('4.4 Atención a la diversidad',n.diversity)+sub('4.5 Recursos y materiales',f.resources)+sub('4.6 Actividades extraescolares y complementarias',f.activities))+
  section('5. Evaluación',sub('5.1 Sesiones',f.sessions)+'<h3>5.2 Calificación: matriz real de evaluación</h3>'+grading+report.units.map(u=>'<h4>'+e(u.title)+'</h4>'+table(['Instrumento','Versión','Elementos','Revisado'],u.instruments.map(i=>[i.type,i.version,i.items,i.approved?'Sí':'No']))+u.instruments.filter(i=>i.policy).map(i=>para('Política de la prueba: '+JSON.stringify(i.policy))).join('')).join('')+sub('5.3 Promoción',f.promotion)+sub('5.4 Acceso y plan de FEOE',f.feoe)+sub('5.5 Asistencia',f.attendance)+sub('5.6 Recuperación y 5.7 pruebas extraordinarias',f.extraordinary))+
  section('Anexo. Control de coherencia',para(report.errors.length?report.errors.join('\n'):'Sin errores estructurales detectados.')+para(report.warnings.join('\n'))+para('Huella de revisión: '+report.stamp))+'</body></html>';
+}
+
+
+const nationalLegal=['BOE-A-2006-7899','BOE-A-2022-5139','BOE-A-2023-16889'].map(id=>'https://www.boe.es/buscar/act.php?id='+id);
+const canaryLegal=['https://www.gobiernodecanarias.org/educacion/web/formacion_profesional/evaluacion/','https://www.gobiernodecanarias.org/educacion/web/servicios/inspeccion_educativa/normativa_clasificada/ensenanzas/formacion-profesional/','https://www.gobiernodecanarias.org/educacion/web/centros/gestion_centros/organizacion-funcionamiento/calendario-instrucciones/','https://www.gobiernodecanarias.org/educacion/web/centros/gestion_centros/organizacion-funcionamiento/fp-art-id-dep-ad/'];
+export function legalSourceUrls(m,record){
+ const text=[m.sources,record?.source,record?.regionalSource,m.catalogue?.regional,normalizeProgramming(m.programming).facts.law].filter(Boolean).join('\n');
+ const urls=new Set(nationalLegal);
+ if(/canarias/i.test(m.territory||''))canaryLegal.forEach(x=>urls.add(x));
+ for(const id of text.match(/BOE-A-\d{4}-\d{1,8}/g)||[])urls.add('https://www.boe.es/buscar/act.php?id='+id);
+ for(const path of text.match(/https:\/\/(?:www\.)?gobiernodecanarias\.org\/boc\/[\w/.-]+\.html/g)||[])urls.add(path.replace('https://gobiernodecanarias.org/','https://www.gobiernodecanarias.org/'));
+ if(urls.size>24)throw Error('Demasiadas referencias para la consulta automática (máximo 24).');
+ return [...urls].sort();
+}
+function normalizeLegalSnapshot(raw){
+ if(raw==null)return null;
+ if(raw.schema!=='fp360.legal.snapshot.v1'||!Array.isArray(raw.sources)||!raw.sources.length||raw.sources.length>24||!Number.isFinite(Date.parse(raw.checkedAt))||!(/^[a-f0-9]{64}$/.test(raw.digest)))throw Error('Registro normativo inválido.');
+ const seen=new Set(),sources=raw.sources.map(x=>{
+  if(typeof x.url!=='string'||!/^https:\/\/www\.(boe\.es|gobiernodecanarias\.org)\//.test(x.url)||x.url.length>500||seen.has(x.url)||typeof x.title!=='string'||!x.title.trim()||x.title.length>500||!/^[a-f0-9]{64}$/.test(x.digest)||!Array.isArray(x.links)||x.links.length>300)throw Error('Fuente normativa inválida.');
+  seen.add(x.url);return {url:x.url,title:x.title,digest:x.digest,links:x.links.map(l=>{if(typeof l.url!=='string'||!/^https:\/\/www\.(boe\.es|gobiernodecanarias\.org)\//.test(l.url)||l.url.length>1000||typeof l.title!=='string'||!l.title.trim()||l.title.length>500)throw Error('Referencia normativa inválida.');return {url:l.url,title:l.title};})};
+ });
+ return {schema:raw.schema,checkedAt:raw.checkedAt,digest:raw.digest,sources};
+}
+export function legalFresh(snapshot,now=Date.now()){const age=now-Date.parse(snapshot?.checkedAt||'');return Number.isFinite(age)&&age>=0&&age<=24*60*60*1000;}
+export async function makeLegalSnapshot(urls,pages,checkedAt=new Date().toISOString()){
+ if(!Array.isArray(urls)||!Array.isArray(pages)||urls.length!==pages.length||pages.some((p,i)=>p.url!==urls[i]))throw Error('Consulta normativa incompleta.');
+ const sources=[];
+ for(const p of pages){
+  if(typeof p.text!=='string'||p.text.trim().length<150||p.text.length>6*1024*1024)throw Error('Texto oficial incompleto: '+p.url);
+  const links=[...new Map((p.links||[]).map(x=>[x.url,x])).values()].sort((a,b)=>a.url.localeCompare(b.url)).slice(0,300);
+  sources.push({url:p.url,title:p.title,digest:await hash(p.text),links});
+ }
+ return normalizeLegalSnapshot({schema:'fp360.legal.snapshot.v1',checkedAt,sources,digest:await hash(sources)});
 }
