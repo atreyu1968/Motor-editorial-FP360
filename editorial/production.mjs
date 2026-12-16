@@ -690,3 +690,51 @@ export function reuseEditionMaterials(source,sourceUnit,target,targetUnit,fields
  }
  return {unit:copy,added};
 }
+
+
+// Routing uses ONLY locally accessible protected profiles, never an advertised
+// catalogue or imported project preference as evidence of credential availability.
+const automaticPreferences={
+ unit_plan:['Anthropic','OpenAI'],manual:['OpenAI','Anthropic'],guide:['Anthropic','OpenAI'],
+ presentation:['Gemini','OpenAI'],infographic:['Gemini','OpenAI'],
+ activities:['DeepSeek','Qwen'],solutions:['DeepSeek','OpenAI'],case:['OpenAI','DeepSeek'],
+ practice:['Qwen','DeepSeek'],scorm:['Qwen','DeepSeek'],portfolio:['Qwen','DeepSeek'],exam:['Qwen','DeepSeek']
+};
+export function availableApiProfiles(profiles){
+ if(!Array.isArray(profiles))throw Error('No se pudo consultar la disponibilidad de las API.');
+ const result=[],seen=new Set();
+ for(const p of profiles){
+  if(p?.configured!==true||p.unavailable===true||!API_PROVIDERS.includes(p.provider)||!apiModel(p.model))continue;
+  if(seen.has(p.provider))throw Error('Perfil API duplicado.');
+  seen.add(p.provider);result.push({provider:p.provider,model:p.model});
+ }
+ return result;
+}
+export function automaticRoutingTasks(){
+ return definitions.filter(t=>t.source!=='grade').map(t=>({id:t.id,title:t.title}));
+}
+export function resolveAutomaticRoutes(profiles,mode,primary,assignments,plan,ledger){
+ if(!['single','manual','smart'].includes(mode))throw Error('Modo de producción inválido.');
+ const available=availableApiProfiles(profiles),byProvider=new Map(available.map(p=>[p.provider,p]));
+ if(!plan?.units||!Array.isArray(plan.units))throw Error('Plan de producción no válido.');
+ const pending=plan.units.flatMap(u=>u.tasks).filter(t=>t.mode==='generate'&&t.requests!==0);
+ const routes={},estimates={};
+ if(!pending.length)return {routes,estimates,providers:[]};
+ if(!byProvider.has(primary))throw Error('Selecciona una API principal guardada y accesible en esta instalación.');
+ const l=normalizeApiLedger(ledger);
+ const budgetActive=l.budget>0;
+ if(budgetActive&&apiLedgerSummary(l).unknown)throw Error('Hay consumos sin coste conocido. Revisa el presupuesto antes de iniciar la producción.');
+ for(const t of pending){
+  if(!known.has(t.id)||t.id==='grade')throw Error('Tarea de IA no válida.');
+  let selected=primary;
+  if(mode==='manual'&&assignments?.[t.id])selected=assignments[t.id];
+  if(mode==='smart')selected=[...(automaticPreferences[t.id]||[]),primary,...available.map(p=>p.provider)].find(p=>byProvider.has(p)&&(!budgetActive||l.rates.some(r=>r.provider===p&&r.model===byProvider.get(p).model)))||primary;
+  const p=byProvider.get(selected);
+  if(!p)throw Error('La API asignada a '+t.title+' no está configurada o accesible.');
+  if(budgetActive&&!l.rates.some(r=>r.provider===p.provider&&r.model===p.model))throw Error('Falta tarifa para '+p.provider+' / '+p.model+' con presupuesto activo.');
+  routes[t.id]={...p};
+  const item=estimates[p.provider]||(estimates[p.provider]={provider:p.provider,model:p.model,requests:0,unestimated:0});
+  if(t.requests===null)item.unestimated++;else item.requests+=t.requests;
+ }
+ return {routes,estimates,providers:Object.keys(estimates)};
+}
