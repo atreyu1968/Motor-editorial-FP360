@@ -973,7 +973,7 @@ $('restoreDatabase').onclick=async()=>{
   if(saveFailed)throw Error('El guardado anterior falló. Exporta la biblioteca JSON y comprueba la base antes de restaurar.');
   const expected=await native('load_library');
   if(nativeReady&&expected!==null&&JSON.stringify(normalize(JSON.parse(expected)))!==JSON.stringify(state))throw Error('La biblioteca guardada no coincide con la visible. Reinicia y comprueba los datos.');
-  const p=await native('inspect_restore');if(!p){notice('Inspección cancelada.');return}
+  const p=await native('inspect_restore',{password:consumePortablePassword()});if(!p){notice('Inspección cancelada.');return}
   // Validate all nested editorial contracts before authorising database changes.
   const next=normalize(JSON.parse(p.payload));
   if(!confirm('COPIA INSPECCIONADA\nMódulos: '+p.modules+' | Unidades: '+p.units+'\nVersiones de materiales: '+p.materials+'\nRegistros de evaluación: '+p.gradeRecords+'\nOriginales y versiones: '+p.assets+' ('+(p.assetBytes/1048576).toFixed(2)+' MiB)\nOriginales de módulos retirados: '+p.orphanAssets+'\n\nSe sustituirá TODA la biblioteca, no se fusionará. Se guardará una copia previa en la carpeta recovery de datos de la aplicación. Los archivos externos no se modifican. ¿Restaurar?'))return;
@@ -1764,7 +1764,7 @@ async function portableAction(merge){
    if(!confirm(include?'Exportar módulo activo con alumnos, notas, maestros y originales. Archivo reservado sin cifrado propio: protege su almacenamiento. ¿Continuar?':'Exportar módulo activo con maestros y originales, sin listado de alumnos, notas ni historial API. Revisa los textos libres para evitar datos personales. ¿Continuar?'))return;
    const ok=await native('export_module',{moduleId:M().id,includeEvaluation:include});notice(ok?'Módulo portable guardado. No incluye credenciales API.':'Exportación cancelada.');return;
   }
-  const p=await native('inspect_restore');if(!p){notice('Importación cancelada.');return;}
+  const p=await native('inspect_restore',{password:consumePortablePassword()});if(!p){notice('Importación cancelada.');return;}
   const incoming=normalize(JSON.parse(p.payload)),ids=new Set(state.modules.flatMap(m=>[m.id,...m.units.map(u=>u.id)]));
   if(incoming.modules.some(m=>ids.has(m.id)||m.units.some(u=>ids.has(u.id))))throw Error('Ya existe un módulo o unidad de este archivo. No se sobrescribe.');
   if(!confirm('Incorporar '+p.modules+' módulos, '+p.units+' unidades, '+p.materials+' versiones, '+p.gradeRecords+' registros de evaluación y '+p.assets+' originales. Los proyectos actuales se conservan. Se crea una copia de seguridad previa. ¿Continuar?'))return;
@@ -1881,6 +1881,29 @@ function makeBackupPanel(){
  if(!native)status.textContent='Disponible en Windows.';
  return panel;
 }
+function consumePortablePassword(){
+ const field=$('portablePassword');if(!field)return null;const p=field.value;field.value='';$('portablePasswordConfirm').value='';return p||null;
+}
+function makeEncryptedPanel(){
+ const panel=makeEl('div','note');panel.append(makeEl('h3','','Copias portables cifradas con contraseña'),makeEl('p','muted','Exporta un archivo .fp360 cifrado mediante Argon2id y AES-256-GCM. En destino introduce la misma contraseña y pulsa Incorporar módulos o Restaurar biblioteca. La contraseña no se guarda. Sin ella no se puede recuperar la copia.'));
+ const scope=makeEl('select');scope.id='portableEncryptedScope';opt(scope,'module','Módulo activo');opt(scope,'library','Biblioteca completa');const sl=makeEl('label','','Contenido de la copia cifrada');sl.htmlFor=scope.id;panel.append(sl,scope);
+ const password=makeEl('input');password.id='portablePassword';password.type='password';password.autocomplete='off';const confirmation=makeEl('input');confirmation.id='portablePasswordConfirm';confirmation.type='password';confirmation.autocomplete='off';
+ for(const [e,text] of [[password,'Contraseña (mínimo 12 caracteres)'],[confirmation,'Repetir contraseña (solo para exportar)']]){const l=makeEl('label','',text);l.htmlFor=e.id;panel.append(l,e);}
+ const exportBtn=makeEl('button','','Exportar copia cifrada');exportBtn.id='portableEncryptedExport';exportBtn.disabled=!native;panel.append(exportBtn,makeEl('p','muted','Para importar una copia cifrada, rellena solo la primera contraseña y utiliza los botones de incorporación/restauración. Para SQLite sin cifrar deja la contraseña vacía.'));
+ exportBtn.onclick=async()=>{
+  if(!native||!editionCanChange()||automaticBackupBusy||!nativeReady)return;
+  try{
+   if(password.value.length<12||password.value!==confirmation.value)throw Error('Las contraseñas deben coincidir y contener al menos 12 caracteres.');
+   const include=scope.value==='library'||$('portableEvaluation').checked;
+   if(!confirm('Crear copia cifrada '+(scope.value==='library'?'de toda la biblioteca':'del módulo activo')+(include?' con registros reservados':' sin listado ni notas')+'. Guarda la contraseña por separado. ¿Continuar?'))return;
+   const secret=consumePortablePassword();restoreBusy=true;document.body.inert=true;
+   await writeQueue;if(saveFailed)throw Error('No se pudo confirmar la biblioteca.');
+   const ok=await native('export_encrypted',{moduleId:scope.value==='module'?M().id:null,includeEvaluation:include,password:secret});
+   notice(ok?'Copia cifrada guardada. Conserva la contraseña.':'Exportación cancelada.');
+  }catch(e){notice(String(e),true);}finally{restoreBusy=false;document.body.inert=false;}
+ };
+ return panel;
+}
 function mountWorkspace(){
  const main=document.querySelector('main'),settings=$('settings'),right=main.querySelector('section:not(#settings)');
  const lib=settings.children[0],module=settings.children[1],unit=settings.children[2],materials=settings.children[3];
@@ -1892,7 +1915,7 @@ function mountWorkspace(){
  const dbBar=makeEl('div','bar');backupButton.textContent='Exportar biblioteca completa (SQLite)';restoreButton.textContent='Restaurar / sustituir biblioteca';dbBar.append(backupButton,restoreButton);safety.append(dbBar);
  const portable=makeEl('div','note');portable.append(makeEl('h3','','Trasladar proyectos a otra instalación'),makeEl('p','muted','Exporta un módulo con originales y maestros, o incorpora módulos de otra copia sin sustituir la biblioteca. Las claves API no viajan. Los archivos son reservados; guarda las copias en almacenamiento seguro.'));
  const evalLabel=makeEl('label'),includeEval=makeEl('input');includeEval.type='checkbox';includeEval.id='portableEvaluation';evalLabel.append(includeEval,document.createTextNode(' Incluir alumnado, calificaciones e historial de consumo (solo traslado privado)'));portable.append(evalLabel);
- const exportModule=makeEl('button','','Exportar módulo activo'),mergeModule=makeEl('button','secondary','Incorporar módulos de otra instalación');exportModule.id='portableExport';mergeModule.id='portableImport';exportModule.disabled=mergeModule.disabled=!native;exportModule.onclick=()=>portableAction(false);mergeModule.onclick=()=>portableAction(true);const portableBar=makeEl('div','bar');portableBar.append(exportModule,mergeModule);portable.append(portableBar);safety.append(portable,makeBackupPanel());
+ const exportModule=makeEl('button','','Exportar módulo activo'),mergeModule=makeEl('button','secondary','Incorporar módulos de otra instalación');exportModule.id='portableExport';mergeModule.id='portableImport';exportModule.disabled=mergeModule.disabled=!native;exportModule.onclick=()=>portableAction(false);mergeModule.onclick=()=>portableAction(true);const portableBar=makeEl('div','bar');portableBar.append(exportModule,mergeModule);portable.append(portableBar);safety.append(portable,makeEncryptedPanel(),makeBackupPanel());
  if(!native){backupButton.disabled=true;restoreButton.disabled=true;safety.append(makeEl('p','note warn','Modo navegador: la copia y restauración SQLite requieren la aplicación Windows.'))}
  const jsonBar=makeEl('div','bar');jsonBar.style.marginTop='12px';jsonBar.append($('exportProject'),$('importProject'),$('importFile'));safety.append(jsonBar);
  const strip=makeEl('div');strip.id='projectStrip';const ctx=makeEl('div','context-grid');
