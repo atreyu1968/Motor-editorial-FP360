@@ -27,6 +27,7 @@ test('Motor de composición y aislamiento',()=>{
  run("state.mid=old.id; state.uid=old.units[0].id; state=normalize(JSON.parse(JSON.stringify(state)))");
  assert.equal(run("provider()"),"DeepSeek");
  assert.ok(run("M().assets==='portada-A.png'"));
+ run("U().provider='Claude';state=normalize(JSON.parse(JSON.stringify(state)))");assert.equal(run("provider()"),"Claude");assert.ok(run("promptFor('manual').includes('Plataforma: Claude')"));
 });
 
 test('Inventario activo y revocación de aprobación',()=>{
