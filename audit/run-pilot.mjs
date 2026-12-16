@@ -61,7 +61,8 @@ try{
   await catPage.goto('http://127.0.0.1:'+server.address().port+'/');
   await catPage.waitForFunction(()=>window.FP360ADG?.cycles?.length===4);
   const catalog=await catPage.evaluate(()=>window.FP360ADG);
-  assert.equal(catalog.cycles.reduce((n,c)=>n+c.modules.length,0),54);
+  assert.equal(catalog.cycles.reduce((n,c)=>n+c.modules.length,0),68);
+  assert.deepEqual(catalog.cycles.map(c=>c.modules.length),[9,21,19,19]);
   for(const c of catalog.cycles)for(const m of c.modules){
    assert.ok(m.outcomes.length>0&&m.outcomes.every(r=>r.criteria.length>0));
   }
@@ -83,7 +84,7 @@ try{
   await catPage.waitForFunction(()=>U().curriculum?.outcomes[0].criteria.length===2);
   catPage.off('dialog',accept);
   await catPage.screenshot({path:path.join(out,'catalogo-adg.png'),fullPage:true});
-  checks.push('Catálogo ADG: cuatro ciclos, 54 entradas, selección literal 0441 y persistencia sin aprobación');
+  checks.push('Catálogo ADG: cuatro ciclos, 68 entradas, selección literal 0441 y persistencia sin aprobación');
  }finally{await catPage.close();}
  const sample=pilot();
  await open('portfolio');
