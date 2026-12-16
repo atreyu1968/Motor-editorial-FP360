@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import {createBatch} from '../editorial/visual.mjs';
-import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction,parseAuditRules,formatAuditRules,inspectModuleProduction,moduleProductionStamp,buildModuleZip,nextModuleAction,planModuleProduction} from '../editorial/production.mjs';
+import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction,parseAuditRules,formatAuditRules,inspectModuleProduction,moduleProductionStamp,buildModuleZip,nextModuleAction,planModuleProduction,normalizeApiLedger,apiLedgerSummary,prepareApiEntry,settleApiEntry} from '../editorial/production.mjs';
 const mk=()=>{
  const m={id:'m',module:'M',sources:'Fuente contrastada',approved:true,identity:'existing',assetInventory:'Activos v1'};
  const doc=type=>({module:'M',unit:'U',type,title:type,criteria:[{id:'a',text:'CE literal'}],sections:[{criteria:['a'],blocks:[]}]});
@@ -189,4 +189,34 @@ test('Plan de producción: respeta la sesión de lotes y avisa si queda obsoleta
  u.contents='Cambio de contexto';
  p=planModuleProduction(m,await inspectModuleProduction(m,validate),20);
  assert.equal(p.totals.unestimated,1);assert.equal(p.units[0].tasks[0].requests,null);
+});
+
+
+test('Consumo API: tarifas, tokens, duplicados y límite de peticiones',async()=>{
+ const l=normalizeApiLedger({limit:2,budget:10,rates:[{provider:'OpenAI',model:'fixture',input:2,output:8}],entries:[]});
+ const request={id:'req1',unitId:'u',provider:'OpenAI',model:'fixture',source:'generation',prompt:'Contenido privado de ejemplo',maxTokens:1024,date:'2026-01-01T00:00:00Z'};
+ const p=await prepareApiEntry(l,request);
+ assert.equal(p.duplicate,false);assert.equal(p.next.entries[0].status,'pending');
+ assert.ok(!JSON.stringify(p.next).includes(request.prompt));assert.equal(l.entries.length,0);
+ const next=settleApiEntry(p.next,'req1',{inputTokens:1000,outputTokens:500,totalTokens:1500},p.rate);
+ assert.equal(apiLedgerSummary(next).knownCost,0.006);
+ const second=await prepareApiEntry(next,{...request,id:'req2',source:'review'});
+ assert.equal(second.duplicate,true);
+ const failed=settleApiEntry(second.next,'req2',null,second.rate);
+ assert.equal(apiLedgerSummary(failed).unknown,1);
+ assert.equal(apiLedgerSummary(failed).requests,2);
+ await assert.rejects(()=>prepareApiEntry(failed,{...request,id:'req3'}),/Límite/);
+});
+test('Consumo API: no estima categorías incompletas ni confunde coste desconocido con cero',async()=>{
+ const base=normalizeApiLedger({limit:0,budget:0.001,rates:[{provider:'Gemini',model:'fixture',input:1,output:5}],entries:[]});
+ const req={id:'r1',unitId:'u',provider:'Gemini',model:'fixture',source:'generation',prompt:'JSON',maxTokens:1000,date:'2026-01-01T00:00:00Z'};
+ const p=await prepareApiEntry(base,req);
+ const partial=settleApiEntry(p.next,'r1',{inputTokens:100,outputTokens:100,totalTokens:300},p.rate);
+ assert.equal(partial.entries[0].cost,null);
+ assert.equal(apiLedgerSummary(partial).unknown,1);
+ const q=await prepareApiEntry(partial,{...req,id:'r2'});
+ const full=settleApiEntry(q.next,'r2',{inputTokens:1000,outputTokens:1000,totalTokens:2000},q.rate);
+ await assert.rejects(()=>prepareApiEntry(full,{...req,id:'r3'}),/Umbral/);
+ assert.equal(normalizeApiLedger(undefined).entries.length,0);
+ assert.throws(()=>normalizeApiLedger({...base,limit:-1}),/inválido/);
 });
