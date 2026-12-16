@@ -2125,6 +2125,8 @@ function mountWorkspace(){
  modeElement(credentialPanel,'api');modeElement(ledgerPanel,'api');modeElement(planPanel,'api');
  for(const id of ['aiProvider','aiModel','aiKey','aiMax','aiSend','aiOutput','aiTransfer','aiCopy','rvKey','rvSend','autoOpen'])modeField(id,'api');
  modeElement($('genCopy'),'manual');modeField('genManual','manual');modeElement($('genTransfer'),'manual');
+ const manualCopy=makeEl('button','secondary','Copiar texto exacto de la petición');manualCopy.id='manualPromptCopy';modeElement(manualCopy,'manual');$('aiSend').before(manualCopy);
+ manualCopy.onclick=async()=>{try{if(workMode!=='manual')return;if(!$('aiPrompt').value.trim()||!$('aiConsent').checked)throw Error('Prepara el texto y confirma la revisión de privacidad.');if(!await clipboard($('aiPrompt').value))throw Error('No se pudo copiar.');aiStatus('Petición copiada. Importa el resultado en el taller correspondiente.');}catch(e){aiStatus(String(e),true);}};
  // Manual batch import stays available in either mode to resume a saved batch.
  modeElement($('rvCopy'),'manual');modeElement($('rvParse'),'manual');
  workspaceMounted=true;applyWorkMode('manual');
@@ -2136,6 +2138,14 @@ async function runNativeSmoke(){
  try{
   if(!nativeReady||M().id!=='fixture-m'||U().id!=='fixture-u'||M().module!=='FICTICIO'||U().unit!=='FICTICIA')throw Error('La biblioteca sintética no se cargó.');
   if(document.querySelectorAll('#workspaceNav button[data-view]').length!==17)throw Error('Navegación incompleta.');
+  const beforeMode=JSON.stringify(state);
+  showWorkspace('api',false);
+  if(getComputedStyle($('aiSend')).display!=='none'||getComputedStyle($('credentialRows').closest('.panel')).display!=='none')throw Error('El modo manual muestra controles API.');
+  $('aiPrompt').value='FP360_MODE_DRAFT';
+  applyWorkMode('api');
+  if(getComputedStyle($('aiSend')).display==='none'||!workspaceButtons.get('prompts').hidden||$('aiPrompt').value!=='FP360_MODE_DRAFT')throw Error('Cambio a modo API incorrecto.');
+  applyWorkMode('manual');
+  if(!workspaceButtons.get('prompts').hidden&&$('aiPrompt').value==='FP360_MODE_DRAFT'&&JSON.stringify(state)===beforeMode){$('aiPrompt').value='';}else throw Error('Cambio de modalidad alteró datos o borrador.');
   for(const name of ['FP360PDF','FP360DOCX','FP360PPTX','FP360INFO','FP360PRACTICE','FP360PORTFOLIO','FP360EXAM','FP360GRADE','FP360PRODUCTION','FP360REVIEW','FP360VISUAL'])if(!window[name])throw Error('Motor ausente: '+name);
   for(const key of ['portfolio','editorial','security','home']){
    showWorkspace(key,false);const page=document.querySelector('[data-workspace="'+key+'"]');
