@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
-import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction,parseAuditRules,formatAuditRules} from '../editorial/production.mjs';
+import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction,parseAuditRules,formatAuditRules,inspectModuleProduction,moduleProductionStamp,buildModuleZip} from '../editorial/production.mjs';
 const mk=()=>{
  const m={id:'m',module:'M',sources:'Fuente contrastada',approved:true,identity:'existing',assetInventory:'Activos v1'};
  const doc=type=>({module:'M',unit:'U',type,title:type,criteria:[{id:'a',text:'CE literal'}],sections:[{criteria:['a'],blocks:[]}]});
@@ -82,4 +82,48 @@ test('Coherencia: reglas no inspeccionan criterios como si fueran contenido',asy
  const r=await inspectProduction(m,u,validate);assert.equal(r.audit.findings.filter(f=>f.code==='literal-rule').length,1);
  assert.throws(()=>parseAuditRules('manual | contiene | Falta'));
  assert.throws(()=>parseAuditRules('grade | contiene | Nota | 10'));
+});
+
+test('Módulo: prevalidación de todas las unidades, aislamiento y huella de cada ZIP',async()=>{
+ const {m,u}=mk(),v=structuredClone(u);v.id='u2';v.unit='U2';
+ for(const r of v.editorialDocs)r.doc.unit=v.unit;
+ m.units=[u,v];
+ await approve(m,u);
+ let reports=await inspectModuleProduction(m,validate),calls=0;
+ const generate=async(x,t)=>{calls++;return [{name:t.id+'/documento.pdf',data:x.id+'-'+t.id}]};
+ await assert.rejects(()=>buildModuleZip(reports,'alumnado',generate),/incompleta/);
+ assert.equal(calls,0,'No debe renderizar una unidad antes de verificar todas');
+ await approve(m,v);reports=await inspectModuleProduction(m,validate);
+ const before=JSON.stringify(m),stamp=moduleProductionStamp(reports);
+ for(const audience of ['alumnado','profesorado']){
+  const z=await buildModuleZip(reports,audience,generate),outer=await JSZip.loadAsync(z.bytes);
+  const manifest=JSON.parse(await outer.file('MANIFIESTO.json').async('string'));
+  assert.equal(manifest.audience,audience);assert.equal(manifest.units.length,2);
+  for(const entry of manifest.units){
+   const bytes=await outer.file(entry.file).async('uint8array');
+   assert.equal(bytes.length,entry.bytes);
+   const digest=await globalThis.crypto.subtle.digest('SHA-256',bytes);
+   assert.equal(Buffer.from(digest).toString('hex'),entry.sha256);
+   const inner=await JSZip.loadAsync(bytes);
+   assert.equal(!!inner.file('manual/documento.pdf'),audience==='alumnado');
+   assert.equal(!!inner.file('guide/documento.pdf'),audience==='profesorado');
+  }
+ }
+ assert.equal(JSON.stringify(m),before);
+ v.editorialDocs[0].doc.title='Cambio posterior';
+ assert.notEqual(moduleProductionStamp(await inspectModuleProduction(m,validate)),stamp);
+ await assert.rejects(()=>buildModuleZip(reports,'alumnado',async t=>[{name:'manual/maestro_RESERVADO.json',data:'x'}]),/reservado/);
+ v.id=u.id;await assert.rejects(()=>inspectModuleProduction(m,validate),/duplicado/);
+});
+test('Módulo: registra unidades sin recursos del destinatario y rechaza errores de coherencia',async()=>{
+ const {m,u}=mk(),v=structuredClone(u);v.id='u2';v.unit='U2';v.selected=['plan'];
+ v.editorialDocs=[{id:'p',created:'2026-01-01',doc:{...u.editorialDocs[0].doc,unit:v.unit,type:'unit_plan'}}];v.production.choices={unit_plan:'p'};
+ m.units=[u,v];await approve(m,u);await approve(m,v);
+ let reports=await inspectModuleProduction(m,validate);
+ const z=await buildModuleZip(reports,'alumnado',async(x,t)=>[{name:t.id+'/documento.pdf',data:'fixture'}]);
+ assert.equal(z.units[1].file,null);assert.equal(z.units[0].id,'u');
+ u.auditRules=parseAuditRules('manual | contiene | Dato requerido | NO_EXISTE');
+ await approve(m,u);reports=await inspectModuleProduction(m,validate);
+ let calls=0;await assert.rejects(()=>buildModuleZip(reports,'alumnado',async()=>{calls++;return []}),/coherencia/);
+ assert.equal(calls,0);
 });
