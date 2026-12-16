@@ -541,7 +541,7 @@ const gb=()=>{if(!window.FP360GRADE)throw Error('Motor de evaluación no instala
 const gbBook=()=>M().gradeBook;
 const gbDirty=()=>gbDrafts.has(M().id);
 function gbStatus(s,bad=false){$('gbStatus').textContent=s;$('gbStatus').classList.toggle('warn',bad)}
-function gbRefresh(){const e=$('gbStudent'),old=e.value;e.replaceChildren();opt(e,'','Selecciona un alumno');for(const s of gbBook().plan?.students||[])opt(e,s.code,s.group+' · '+s.code+(s.name?' · '+s.name:''));if((gbBook().plan?.students||[]).some(s=>s.code===old))e.value=old;$('gbResult').textContent='';$('gbLog').textContent=gbBook().records.length+' informes registrados.';renderRoster()}
+function gbRefresh(){const e=$('gbStudent'),old=e.value;e.replaceChildren();opt(e,'','Selecciona un alumno');for(const s of gbBook().plan?.students||[])opt(e,s.code,s.group+' · '+s.code+(s.name?' · '+s.name:''));if((gbBook().plan?.students||[]).some(s=>s.code===old))e.value=old;$('gbResult').textContent='';$('gbLog').textContent=gbBook().records.length+' informes registrados.';renderRoster();refreshDirectGradeBanks()}
 function fillGradebook(){$('gbPlan').value=gbDrafts.get(M().id)??(gbBook().plan?JSON.stringify(gbBook().plan,null,2):'');$('gbFiles').value='';$('gbDeliveries').value='';$('gbRequireEvidence').checked=true;gbRefresh();gbStatus(gbDirty()?'Borrador no confirmado.':'Configuración del módulo activo.')}
 function gbExample(){const m=M(),u=U();if(!String(m.module).trim()||!String(u.unit).trim())throw Error('Identifica módulo y unidad');
  return {schema:'fp360.grade.plan.v1',module:String(m.module).trim(),students:[{code:'A01',group:'Grupo ejemplo'}],rules:{moduleMin:50,raMin:50,ceMin:50,requiredCEPercent:80,requireAllRA:true,recovery:'best'},outcomes:[{id:'RA1',text:'SUSTITUIR por texto oficial RA',weight:100,criteria:[{id:'RA1.a',text:'SUSTITUIR por texto oficial CE',weight:100,slots:[{unit:String(u.unit).trim(),kind:'portfolio',weight:60},{unit:String(u.unit).trim(),kind:'exam',weight:40}]}]}]};
@@ -1161,7 +1161,7 @@ function showWorkspace(key,scroll=true){
  if(key==='home')updateWorkspaceSummary();
  if(key==='unit')refreshADGUnit();
  if(key==='module')renderADGCoverage();
- if(key==='grade')renderRoster();
+ if(key==='grade'){renderRoster();refreshDirectGradeBanks();}
  if(key==='library')updateProjectResults();
  if(key==='production'){refreshProduction();refreshModuleControl();}if(key==='api'){genRefresh();batchRefresh();renderApiLedger();}
  if(scroll)window.scrollTo({top:0,behavior:'instant'});
@@ -1481,6 +1481,58 @@ function renderRoster(){
   const open=makeEl('button','small secondary','Ver calificación');open.onclick=()=>{$('gbStudent').value=student.code;$('gbRefresh').click();$('gbResult').scrollIntoView({block:'start'});};row.append(open);root.append(row);
  }
 }
+function refreshDirectGradeBanks(){
+ if(!workspaceMounted||!$('directBank'))return;
+ const select=$('directBank'),previous=select.value;select.replaceChildren();opt(select,'','Selecciona banco de preguntas');
+ for(const u of M().units)for(const r of u.examDocs||[])opt(select,r.id,u.unit+' · '+r.doc.title+' · '+r.id);
+ if([...select.options].some(o=>o.value===previous))select.value=previous;
+ select.onchange();
+}
+function makeDirectGradePanel(){
+ const panel=makeEl('div','panel');panel.append(makeEl('h2','','Calificar entregas originales en lote'),makeEl('p','muted','Selecciona JSON finalizados. El motor local contrasta cada entrega con su maestro, calcula los CE y conserva el historial. No hace falta importar un informe de corrección previo. Las respuestas abiertas pendientes se remiten al taller de rúbricas.'));
+ const kind=makeEl('select');kind.id='directKind';opt(kind,'portfolio','Portafolios (identifica la versión de cada entrega)');opt(kind,'exam','Exámenes (selecciona el banco, intento y ámbito)');
+ const kindLabel=makeEl('label','','Instrumento');kindLabel.htmlFor=kind.id;panel.append(kindLabel,kind);
+ const exam=makeEl('div');const bank=makeEl('select');bank.id='directBank';const bankLabel=makeEl('label','','Banco y versión original');bankLabel.htmlFor=bank.id;
+ const attempt=makeEl('input');attempt.type='number';attempt.id='directAttempt';attempt.min=1;attempt.max=10;attempt.step=1;attempt.value=1;const attemptLabel=makeEl('label','','Intento');attemptLabel.htmlFor=attempt.id;
+ const scope=makeEl('select');scope.id='directScope';const scopeLabel=makeEl('label','','Ámbito de examen / recuperación');scopeLabel.htmlFor=scope.id;
+ exam.append(bankLabel,bank,attemptLabel,attempt,scopeLabel,scope);panel.append(exam);exam.hidden=true;
+ bank.onchange=()=>{const old=scope.value;scope.replaceChildren();opt(scope,'','Todos los CE');const docs=M().units.flatMap(u=>u.examDocs||[]).filter(r=>r.id===bank.value);if(docs.length===1){attempt.max=docs[0].doc.policy.attempts;for(const c of docs[0].doc.criteria)opt(scope,c.id,c.id+' · '+c.text);}if([...scope.options].some(o=>o.value===old))scope.value=old;};
+ kind.onchange=()=>{exam.hidden=kind.value!=='exam';};
+ const files=makeEl('input');files.id='directFiles';files.type='file';files.accept='.json,application/json';files.multiple=true;const filesLabel=makeEl('label','','Hasta 100 entregas originales');filesLabel.htmlFor=files.id;
+ const reviseLabel=makeEl('label'),revise=makeEl('input');revise.type='checkbox';revise.id='directRevise';reviseLabel.append(revise,document.createTextNode(' Autorizar revisiones de entregas ya registradas, conservando el historial'));
+ const run=makeEl('button','','Calificar e incorporar resultados');run.id='directGradeRun';const log=makeEl('pre','note');log.id='directGradeLog';log.style.whiteSpace='pre-wrap';panel.append(filesLabel,files,reviseLabel,run,log);
+ run.onclick=async()=>{
+  if(gbBusy||aiBusy||prodBusy||rvBusy||restoreBusy)return;
+  gbBusy=true;run.disabled=true;const m=M(),old=gbBook(),selected=[...files.files],options={kind:kind.value,bankVersion:bank.value,attempt:Number(attempt.value),scope:scope.value},allowRevision=revise.checked;
+  try{
+   if(gbDirty()||!old.plan)throw Error('Confirma primero el plan de evaluación.');
+   gb().validatePlanForModule(old.plan,m);
+   if(!old.plan.students.length)throw Error('Incorpora primero al alumnado.');
+   if(!selected.length||selected.length>100)throw Error('Selecciona de 1 a 100 entregas.');
+   if(options.kind==='exam'&&(!options.bankVersion||!Number.isInteger(options.attempt)||!attempt.checkValidity()))throw Error('Completa banco e intento.');
+   if(!confirm('Recalcular '+selected.length+' entregas originales y registrar las válidas. Confirma su autenticidad y que corresponden al alumnado. No se envían a la IA. ¿Continuar?'))return;
+   let updated=old;const messages=[];let pending=0;
+   for(const f of selected){
+    try{
+     if(M()!==m||gbBook()!==old||gbDirty())throw Error('Proyecto o plan modificado.');
+     if(f.size>4*1024*1024)throw Error('Entrega demasiado grande.');
+     const evidence=JSON.parse(await f.text()),result=gb().gradeDelivery(m,evidence,options,uid(),new Date().toISOString());
+     if(result.pending){pending++;messages.push(f.name+': '+result.student+' · '+result.count+' respuestas abiertas pendientes. Revisa el portafolio en su taller.');continue;}
+     const r=result.record,exists=updated.records.some(x=>x.student===r.student&&x.kind===r.kind&&x.source===r.source&&x.version===r.version);
+     if(exists&&!allowRevision)throw Error('Entrega ya registrada. Autoriza revisión si procede.');
+     const candidate=gb().appendRecord(updated,r);
+     if(edBytes(JSON.stringify(state))-edBytes(JSON.stringify(old))+edBytes(JSON.stringify(candidate))>28*1024*1024)throw Error('Biblioteca superior a 28 MiB.');
+     updated=candidate;messages.push(f.name+': '+r.student+' · '+r.unit+' · '+r.scores.length+' CE recalculados.');
+    }catch(e){messages.push(f.name+': '+String(e.message||e));}
+   }
+   if(M()!==m||gbBook()!==old||gbDirty())throw Error('Proyecto modificado; lote descartado.');
+   m.gradeBook=updated;save();await writeQueue;if(saveFailed)throw Error('No se pudo confirmar el guardado. Conserva las entregas.');
+   gbRefresh();files.value='';revise.checked=false;
+   log.textContent=(updated.records.length-old.records.length)+' entregas incorporadas · '+pending+' pendientes de rúbrica.\n'+messages.join('\n');
+  }catch(e){log.textContent=String(e);gbStatus(String(e),true);}finally{gbBusy=false;run.disabled=false;}
+ };
+ return panel;
+}
 function makeRosterPanel(){
  const panel=makeEl('div','panel');panel.append(makeEl('h2','','Alumnado y calificación del módulo'),makeEl('p','muted','Configura el plan a partir de las unidades e instrumentos seleccionados. Puedes incorporar los alumnos después. Los códigos, grupos y nombres opcionales se conservan localmente y no se envían a la IA ni se incluyen en paquetes editoriales.'));
  const controls=makeEl('details');controls.append(makeEl('summary','','Crear plan de evaluación desde las unidades'));
@@ -1682,8 +1734,8 @@ function mountWorkspace(){
  ledgerExport.onclick=()=>{const l=prod().normalizeApiLedger(M().apiLedger);download('FP360_consumo_API_RESERVADO.json',JSON.stringify({schema:'fp360.api.ledger.v1',module:M().module,...l,summary:prod().apiLedgerSummary(l)},null,2),'application/json');};
  const ledgerBar=makeEl('div','bar');ledgerBar.append(saveLimits,saveRate,ledgerExport);const ledgerRows=makeEl('div');ledgerRows.id='apiLedgerRows';ledgerPanel.append(ledgerBar,ledgerRows);
  const adg=mountADGCatalog(module,unit);
- const autoPanel=makeAutomaticPanel(),rosterPanel=makeRosterPanel();
- const groups={home:[home],library:[searchPanel,lib],module:[adg.panel,module],unit:[unit,adg.up],identity:[identity],materials:[materials],prompts:[$('timerPanel'),findPanel('steps'),$('currentPanel')],editorial:[$('editorialPanel')],practice:[findPanel('prInput')],production:[autoPanel,control,findPanel('prodRows')],portfolio:[findPanel('pfInput')],exam:[findPanel('exInput')],grade:[rosterPanel,findPanel('gbPlan')],review:[findPanel('rvSelect')],api:[ledgerPanel,findPanel('aiPrompt')],security:[safety],help:[$('about'),right.lastElementChild]};
+ const autoPanel=makeAutomaticPanel(),rosterPanel=makeRosterPanel(),directGradePanel=makeDirectGradePanel();
+ const groups={home:[home],library:[searchPanel,lib],module:[adg.panel,module],unit:[unit,adg.up],identity:[identity],materials:[materials],prompts:[$('timerPanel'),findPanel('steps'),$('currentPanel')],editorial:[$('editorialPanel')],practice:[findPanel('prInput')],production:[autoPanel,control,findPanel('prodRows')],portfolio:[findPanel('pfInput')],exam:[findPanel('exInput')],grade:[rosterPanel,directGradePanel,findPanel('gbPlan')],review:[findPanel('rvSelect')],api:[ledgerPanel,findPanel('aiPrompt')],security:[safety],help:[$('about'),right.lastElementChild]};
  const nav=makeEl('nav');nav.id='workspaceNav';nav.setAttribute('aria-label','Áreas de trabajo');
  const ns=makeEl('input');ns.type='search';ns.id='navSearch';ns.placeholder='Buscar herramienta…';ns.setAttribute('aria-label','Buscar herramienta');nav.append(ns);
  const content=makeEl('section');content.id='workspaceContent';content.append(strip);
