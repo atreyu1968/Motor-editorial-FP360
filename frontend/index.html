@@ -1210,6 +1210,7 @@ function refreshModuleControl(){
  $('moduleControlRows').replaceChildren();
  $('moduleControlExport').disabled=true;
  $('moduleStudent').disabled=$('moduleTeacher').disabled=true;
+ $('moduleNext').disabled=true;$('moduleNextLabel').textContent='Calculando el siguiente paso…';
  moduleControlTimer=setTimeout(()=>runModuleControl(seq),100);
 }
 async function runModuleControl(seq){
@@ -1217,11 +1218,12 @@ async function runModuleControl(seq){
  const current=()=>seq===moduleControlSeq&&activeWorkspace==='production'&&M().id===mid;
  try{
   // Snapshot prevents mixed versions while asynchronous SHA-256 operations run.
-  const snapshot=structuredClone(m),results=[];
+  const snapshot=structuredClone(m),results=[],reports=[];
   for(const u of snapshot.units){
    if(!current())return;
    try{
     const r=await prod().inspectProduction(snapshot,u,validateEditorial);
+    reports.push({id:u.id,unit:u.unit,report:r});
     const tasks=r.tasks.map(t=>({id:t.id,title:t.title,status:t.status,version:t.record?.id??null,error:t.error,approved:t.approved}));
     results.push({id:u.id,unit:u.unit,hours:u.hours,contextReady:r.contextReady,contextApproved:r.contextApproved,identityReady:r.identityReady,complete:r.complete&&!r.audit.errors,tasks,errors:r.audit.errors,warnings:r.audit.warnings,pending:r.audit.pending,next:prod().nextProductionAction(r).label,findings:r.audit.findings});
    }catch(e){results.push({id:u.id,unit:u.unit,hours:u.hours,complete:false,tasks:[],errors:1,warnings:0,pending:0,next:'Revisa los datos de esta unidad.',findings:[],failure:String(e.message||e)});}
@@ -1246,6 +1248,13 @@ async function runModuleControl(seq){
    if(r.failure)details.append(makeEl('p','danger',r.failure));
    row.append(top,progress,detail,next,open,details);root.append(row);
   }
+  const nextButton=$('moduleNext'),nextLabel=$('moduleNextLabel');
+  if(reports.length===snapshot.units.length){
+   const next=prod().nextModuleAction(snapshot,reports);
+   nextLabel.textContent=(next.unit?next.unit+' · ':'')+next.label;
+   nextButton.disabled=next.kind==='complete'||prodBusy;
+   nextButton.onclick=()=>{if(current())continueModuleProduction(mid);};
+  }else{nextLabel.textContent='Corrige las unidades con errores de lectura antes de continuar.';nextButton.disabled=true;}
   const exportButton=$('moduleControlExport');exportButton.disabled=false;
   const ready=!!native&&!prodBusy&&results.length>0&&results.every(r=>r.complete);
   $('moduleStudent').disabled=$('moduleTeacher').disabled=!ready;
@@ -1253,6 +1262,38 @@ async function runModuleControl(seq){
  }catch(e){
   if(current())$('moduleControlStatus').textContent='No se pudo revisar el módulo: '+String(e.message||e);
  }
+}
+// Recompute from the live library when the teacher clicks. Do not send API requests.
+async function continueModuleProduction(mid){
+ if(M().id!==mid||activeWorkspace!=='production'||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy||aiBusy||prodBusy||rvBusy)return;
+ const m=M(),key=edKey(),seq=moduleControlSeq;
+ $('moduleNext').disabled=true;
+ try{
+  const snapshot=structuredClone(m),reports=await prod().inspectModuleProduction(snapshot,validateEditorial);
+  if(M()!==m||key!==edKey()||activeWorkspace!=='production'||seq!==moduleControlSeq)return;
+  const step=prod().nextModuleAction(snapshot,reports);
+  if(step.kind==='complete'){notice(step.label);return;}
+  if(U().id!==step.unitId){
+   const temporary=['aiPrompt','aiOutput','genManual','batchResponse','rvOutput'].some(id=>$(id)?.value?.trim())||$('pfEvidence').files.length||$('exEvidence').files.length||$('gbFiles').files.length;
+   if(temporary&&!confirm('Hay peticiones, respuestas o evidencias temporales en la unidad actual. Guarda lo necesario antes de cambiar. ¿Continuar y limpiar esos campos?'))return;
+   if(!safeLeave())return;
+   state.uid=step.unitId;fill();
+  }
+  showWorkspace('production');
+  if(step.kind==='resume-batch'||step.kind==='stale-batch'){
+   const field=step.task==='portfolio'?'pfInput':'exInput';
+   if($(field).value.trim()&&step.kind==='resume-batch'){
+    showWorkspace(step.task);notice('Existe un borrador del instrumento. Revísalo antes de finalizar los lotes guardados.');return;
+   }
+   showWorkspace('api');$('guidedGeneration').open=true;$('genTask').value=step.task;$('genTask').onchange();$('batchPanel').open=true;batchRefresh();
+   batchStatus(step.label,step.kind==='stale-batch');return;
+  }
+  if(step.kind==='blocked'){
+   $('prodRows').scrollIntoView({block:'start'});prodStatus(step.label,true);return;
+  }
+  await $('prodNext').onclick();
+ }catch(e){notice('No se pudo continuar el módulo: '+String(e.message||e),true);}
+ finally{if(activeWorkspace==='production')refreshModuleControl();}
 }
 async function exportWholeModule(audience){
  if(!native||prodBusy||restoreBusy||assetBusy||pdfBusy||prBusy||pfBusy||exBusy||gbBusy||aiBusy||rvBusy)return;
@@ -1324,7 +1365,7 @@ function mountWorkspace(){
  status.append(makeEl('h2','','Preparación del proyecto'));quick.append(makeEl('h2','','Accesos rápidos'));
  function launch(target,label,description,id,key){const row=makeEl('div','launch-row'),detail=makeEl('div'),p=makeEl('p','muted',description);if(id)p.id=id;p.style.margin='0';detail.append(makeEl('strong','',label),p);const b=makeEl('button','small secondary','Abrir');b.onclick=()=>showWorkspace(key);row.append(detail,b);target.append(row)}
  launch(status,'Currículo','', 'dashCurriculum','unit');launch(status,'Identidad gráfica','', 'dashIdentity','identity');launch(status,'Producción','', 'dashMaterial','production');launch(status,'Evaluación','', 'dashGrade','grade');
- launch(quick,'Compositor de prompts','Crea instrucciones a partir del proyecto',null,'prompts');launch(quick,'Taller editorial','Importa, revisa y maqueta',null,'editorial');launch(quick,'Portafolios y exámenes','Prepara instrumentos de evaluación',null,'portfolio');launch(quick,'Copia de seguridad','Protege la biblioteca local',null,'security');
+ launch(quick,'Compositor de prompts','Crea instrucciones a partir del proyecto',null,'prompts');launch(quick,'Taller editorial','Importa, revisa y maqueta',null,'editorial');launch(quick,'Portafolios y exámenes','Prepara instrumentos de evaluación',null,'portfolio');launch(quick,'Producción del módulo','Retoma el primer paso pendiente',null,'production');launch(quick,'Copia de seguridad','Protege la biblioteca local',null,'security');
  grid.append(status,quick);home.append(metrics,grid);
  const control=makeEl('div','panel');control.append(makeEl('h2','','Centro de control editorial del módulo'),makeEl('p','muted','Consulta todas las unidades del módulo activo. Este control no aprueba materiales, no cambia versiones y no genera paquetes automáticamente.'));const controlStatus=makeEl('p','status');controlStatus.id='moduleControlStatus';controlStatus.setAttribute('aria-live','polite');const controlBar=makeEl('div','bar');const controlRefresh=makeEl('button','secondary','Actualizar módulo');controlRefresh.id='moduleControlRefresh';controlRefresh.onclick=refreshModuleControl;const controlExport=makeEl('button','secondary','Exportar informe reservado');controlExport.id='moduleControlExport';controlExport.disabled=true;controlBar.append(controlRefresh,controlExport);
  const moduleStudent=makeEl('button','','ZIP módulo · Alumnado'),moduleTeacher=makeEl('button','secondary','ZIP módulo · Profesorado reservado');
@@ -1332,7 +1373,11 @@ function mountWorkspace(){
  moduleStudent.onclick=()=>exportWholeModule('alumnado');moduleTeacher.onclick=()=>exportWholeModule('profesorado');controlBar.append(moduleStudent,moduleTeacher);
  const moduleExportStatus=makeEl('p','muted');moduleExportStatus.id='moduleExportStatus';moduleExportStatus.setAttribute('aria-live','polite');
  moduleExportStatus.textContent=native?'Disponibles cuando todas las unidades estén revisadas. Límite 48 MiB por ZIP.':'La producción completa requiere Windows y originales locales.';
- const controlRows=makeEl('div');controlRows.id='moduleControlRows';control.append(controlStatus,controlBar,moduleExportStatus,controlRows);
+ const itinerary=makeEl('div','note');itinerary.append(makeEl('strong','','Itinerario de producción del módulo'));
+ const moduleNextLabel=makeEl('p');moduleNextLabel.id='moduleNextLabel';moduleNextLabel.setAttribute('aria-live','polite');
+ const moduleNext=makeEl('button','','Continuar producción del módulo');moduleNext.id='moduleNext';moduleNext.disabled=true;
+ itinerary.append(moduleNextLabel,moduleNext);
+ const controlRows=makeEl('div');controlRows.id='moduleControlRows';control.append(controlStatus,itinerary,controlBar,moduleExportStatus,controlRows);
  const groups={home:[home],library:[searchPanel,lib],module:[module],unit:[unit],identity:[identity],materials:[materials],prompts:[$('timerPanel'),findPanel('steps'),$('currentPanel')],editorial:[$('editorialPanel')],practice:[findPanel('prInput')],production:[control,findPanel('prodRows')],portfolio:[findPanel('pfInput')],exam:[findPanel('exInput')],grade:[findPanel('gbPlan')],review:[findPanel('rvSelect')],api:[findPanel('aiPrompt')],security:[safety],help:[$('about'),right.lastElementChild]};
  const nav=makeEl('nav');nav.id='workspaceNav';nav.setAttribute('aria-label','Áreas de trabajo');
  const ns=makeEl('input');ns.type='search';ns.id='navSearch';ns.placeholder='Buscar herramienta…';ns.setAttribute('aria-label','Buscar herramienta');nav.append(ns);
