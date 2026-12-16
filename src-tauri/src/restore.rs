@@ -228,6 +228,34 @@ mod tests{
   assert_eq!(super::super::assets(&previous,"m").unwrap().len(),1);
   let rollback=stage(&saved,dir.path()).unwrap();apply(&mut live,&rollback,dir.path(),Some(&new)).unwrap();assert_eq!(super::super::load(&live).unwrap().as_deref(),Some(old.as_str()));
  }
+ #[test]fn portable_module_and_merge_keep_versions_and_existing_projects(){
+  let dir=tempfile::tempdir().unwrap();
+  let mut origin=database(Path::new(":memory:")).unwrap();
+  let raw=serde_json::json!({"version":1,"mid":"m","uid":"u","modules":[{"id":"m","module":"Portable","units":[{"id":"u","editorialDocs":[{"id":"doc"}]}],"gradeBook":{"plan":{"students":[{"code":"FICTICIO","group":"G"}]},"records":[{"id":"grade"}]},"apiLedger":{"entries":[{"id":"request"}]}},{"id":"extra","units":[{"id":"extra-u"}]}]}).to_string();
+  super::super::store(&origin,&raw).unwrap();
+  super::super::add_original(&mut origin,"m","cover","cover.png",b"old").unwrap();
+  super::super::add_original(&mut origin,"m","cover","cover.png",b"new").unwrap();
+  super::super::add_original(&mut origin,"extra","cover","extra.png",b"excluded").unwrap();
+  let shared=dir.path().join("shared.sqlite3");
+  export_module_to(&origin,"m",false,&shared).unwrap();
+  let stage_shared=stage(&shared,dir.path()).unwrap();
+  assert_eq!(stage_shared.preview.modules,1);assert_eq!(stage_shared.preview.assets,2);assert_eq!(stage_shared.preview.grade_records,0);
+  assert!(!stage_shared.preview.payload.as_ref().unwrap().contains("FICTICIO"));
+  let private=dir.path().join("private.sqlite3");
+  export_module_to(&origin,"m",true,&private).unwrap();
+  let st=stage(&private,dir.path()).unwrap();assert_eq!(st.preview.grade_records,1);assert!(st.preview.payload.as_ref().unwrap().contains("FICTICIO"));
+  let mut live=database(Path::new(":memory:")).unwrap();
+  let old=serde_json::json!({"version":1,"modules":[{"id":"dest","units":[{"id":"dest-u"}]}],"mid":"dest","uid":"dest-u"}).to_string();
+  super::super::store(&live,&old).unwrap();super::super::add_original(&mut live,"dest","cover","dest.png",b"existing").unwrap();
+  let (result,safety)=merge(&mut live,&st,dir.path(),Some(&old)).unwrap();
+  let j:serde_json::Value=serde_json::from_str(&result).unwrap();
+  assert_eq!(j["modules"].as_array().unwrap().len(),2);assert_eq!(j["mid"],"m");
+  assert_eq!(super::super::assets(&live,"dest").unwrap().len(),1);assert_eq!(super::super::assets(&live,"m").unwrap().len(),2);
+  assert_eq!(super::super::load(&source(&safety).unwrap()).unwrap().as_deref(),Some(old.as_str()));
+  assert!(merge(&mut live,&st,dir.path(),Some(&result)).is_err());
+  assert_eq!(super::super::load(&live).unwrap().as_deref(),Some(result.as_str()));
+  assert!(export_module_to(&origin,"m",true,&private).is_err());
+ }
  #[test]fn reject_corrupt_or_unexpected_schema(){
   let dir=tempfile::tempdir().unwrap();let p=dir.path().join("bad.sqlite3");
   let mut c=database(&p).unwrap();super::super::store(&c,&payload("Test")).unwrap();super::super::add_original(&mut c,"m","cover","a.png",b"image").unwrap();
