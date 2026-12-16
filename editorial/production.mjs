@@ -365,7 +365,7 @@ export function planModuleProduction(m,reports,batchSize=20){
 
 
 // Local module API ledger: no keys, prompts, responses or learner data.
-const API_PROVIDERS=['OpenAI','Gemini','DeepSeek','Anthropic'];
+const API_PROVIDERS=['OpenAI','Gemini','DeepSeek','Anthropic','Qwen','Kimi'];
 const apiNumber=(v,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=max;
 const apiModel=v=>typeof v==='string'&&/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/.test(v);
 const apiTokens=v=>v==null?null:Number.isSafeInteger(v)&&v>=0?v:null;
