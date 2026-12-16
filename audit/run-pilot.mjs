@@ -49,6 +49,8 @@ try{
  await open('library');await page.locator('#projectSearch').fill('Unidad de auditoría UI');assert.match(await page.locator('#projectCount').innerText(),/1 unidades/);
  for(const id of ['aiProvider','rvProvider','autoProvider','credentialProvider','apiLedgerProvider'])assert.equal(await page.locator('#'+id+' option[value="Anthropic"]').count(),1);
  assert.equal(await page.locator('#provider option[value="Claude"]').count(),1);
+ for(const name of ['Qwen','Kimi'])for(const id of ['provider','aiProvider','rvProvider','autoProvider','credentialProvider','apiLedgerProvider'])assert.equal(await page.locator('#'+id+' option[value="'+name+'"]').count(),1);
+ checks.push('Qwen y Kimi presentes en los seis selectores');
  checks.push('Anthropic disponible en generación, revisión, automatización, credenciales, consumo y prompts');
  assert.equal(await page.locator('#compact').count(),0);assert.equal(await page.getByText('Abrir ChatGPT',{exact:false}).count(),0);assert.equal(await page.locator('#workspaceNav').isVisible(),true);
  await open('home');await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true);await page.screenshot({path:path.join(out,'escritorio-390.png'),fullPage:true});
