@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import {createBatch} from '../editorial/visual.mjs';
-import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction,parseAuditRules,formatAuditRules,inspectModuleProduction,moduleProductionStamp,buildModuleZip,nextModuleAction,planModuleProduction,normalizeApiLedger,apiLedgerSummary,prepareApiEntry,settleApiEntry,catalogueCoverage} from '../editorial/production.mjs';
+import {normalizeProduction,inspectProduction,packageTasks,buildProductionZip,nextProductionAction,parseAuditRules,formatAuditRules,inspectModuleProduction,moduleProductionStamp,buildModuleZip,nextModuleAction,planModuleProduction,normalizeApiLedger,apiLedgerSummary,prepareApiEntry,settleApiEntry,catalogueCoverage,availableApiProfiles,resolveAutomaticRoutes} from '../editorial/production.mjs';
 const mk=()=>{
  const m={id:'m',module:'M',sources:'Fuente contrastada',approved:true,identity:'existing',assetInventory:'Activos v1'};
  const doc=type=>({module:'M',unit:'U',type,title:type,criteria:[{id:'a',text:'CE literal'}],sections:[{criteria:['a'],blocks:[]}]});
@@ -261,4 +261,26 @@ test('Qwen y Kimi: perfiles independientes, registro de consumo y caché',async(
   const cached=settleApiEntry(q.next,'req-2',{inputTokens:3000,outputTokens:1000,totalTokens:4000,specialPricing:true},q.rate);
   assert.equal(cached.entries[1].cost,null);assert.equal(apiLedgerSummary(cached).unknown,1);
  }
+});
+
+
+test('Orquestador: cero, una o varias API disponibles, sin proveedores no configurados',()=>{
+ const profiles=[{provider:'OpenAI',model:'gpt-fixture',configured:true},{provider:'DeepSeek',model:'deepseek-fixture',configured:true},{provider:'Anthropic',model:'claude-fixture',configured:false},{provider:'Qwen',model:'qwen-fixture',configured:true,unavailable:true},{provider:'Kimi',model:'kimi-fixture',configured:false}];
+ const tasks=[{id:'manual',title:'Manual',mode:'generate',requests:1},{id:'exam',title:'Banco',mode:'generate',requests:15},{id:'grade',title:'Calificación',mode:'local',requests:0},{id:'guide',title:'Guía',mode:'reuse',requests:0}];
+ const plan={units:[{tasks}]};
+ assert.deepEqual(availableApiProfiles(profiles).map(p=>p.provider),['OpenAI','DeepSeek']);
+ assert.deepEqual(resolveAutomaticRoutes([], 'single','',{}, {units:[{tasks:tasks.slice(2)}]}).providers,[]);
+ assert.throws(()=>resolveAutomaticRoutes([], 'smart','OpenAI',{},plan),/accesible/);
+ const single=resolveAutomaticRoutes(profiles.slice(0,1),'smart','OpenAI',{},plan);
+ assert.deepEqual(single.providers,['OpenAI']);assert.equal(single.estimates.OpenAI.requests,16);
+ const smart=resolveAutomaticRoutes(profiles,'smart','OpenAI',{},plan);
+ assert.equal(smart.routes.manual.provider,'OpenAI');assert.equal(smart.routes.exam.provider,'DeepSeek');assert.equal(smart.routes.grade,undefined);assert.equal(smart.routes.guide,undefined);
+ const manual=resolveAutomaticRoutes(profiles,'manual','OpenAI',{exam:'OpenAI',manual:'DeepSeek'},plan);
+ assert.equal(manual.routes.manual.provider,'DeepSeek');assert.equal(manual.routes.exam.provider,'OpenAI');
+ assert.throws(()=>resolveAutomaticRoutes(profiles,'manual','OpenAI',{exam:'Qwen'},plan),/no está configurada/);
+ assert.throws(()=>resolveAutomaticRoutes(profiles,'manual','OpenAI',{manual:'Anthropic'},plan),/no está configurada/);
+ const budget={limit:0,budget:20,entries:[],rates:[{provider:'OpenAI',model:'gpt-fixture',input:1,output:2}]};
+ assert.deepEqual(resolveAutomaticRoutes(profiles,'smart','OpenAI',{},plan,budget).providers,['OpenAI']);
+ assert.throws(()=>resolveAutomaticRoutes(profiles,'manual','OpenAI',{exam:'DeepSeek'},plan,budget),/Falta tarifa/);
+ assert.ok(!JSON.stringify(smart).includes('apiKey'));
 });
