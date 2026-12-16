@@ -33,12 +33,12 @@ try{
  const nav=page.locator('#workspaceNav');
  await page.waitForFunction(()=>window.document.getElementById('workspaceNav')||false,{},{timeout:10000}).catch(e=>{throw Error('No se inició el escritorio: '+errors.join(' | ')+'; '+e.message)});
  await nav.waitFor({state:'visible'});
- assert.equal(await nav.locator('button[data-view]').count(),17);
+ assert.equal(await nav.locator('button[data-view]').count(),18);
  assert.equal(await page.locator('[data-workspace]:visible').count(),1);
  assert.equal(await page.locator('[data-workspace="home"]').isVisible(),true);
  await page.screenshot({path:path.join(out,'escritorio-1366.png'),fullPage:true});
  const open=async key=>{await nav.locator('button[data-view="'+key+'"]').click();assert.equal(await page.locator('[data-workspace]:visible').count(),1);assert.equal(await page.locator('[data-workspace="'+key+'"]').isVisible(),true)};
- for(const key of ['library','module','unit','identity','materials','prompts','editorial','practice','production','portfolio','exam','grade','review','api','security','help'])await open(key);
+ for(const key of ['library','module','programming','unit','identity','materials','prompts','editorial','practice','production','portfolio','exam','grade','review','api','security','help'])await open(key);
  // Switching modes is only a presentation and permission change.
  await open('api');
  assert.equal(await page.locator('#aiSend').isVisible(),false);
@@ -89,7 +89,7 @@ try{
  await page.setViewportSize({width:1366,height:850});
  await open('security');assert.equal(await page.locator('#restoreDatabase').isDisabled(),true);
  await open('home');
- checks.push('Escritorio: 17 áreas, navegación, búsqueda, borradores, altas y retirada de accesos de cabecera; capturas 1366 y 390');
+ checks.push('Escritorio: 18 áreas, navegación, búsqueda, borradores, altas y retirada de accesos de cabecera; capturas 1366 y 390');
 
 
  // Audit in a separate page to avoid changing the existing pilot fixture.
