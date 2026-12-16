@@ -950,6 +950,44 @@ export async function inspectProgramming(m,record,validateEditorial){
  const stamp=await hash([auditBasis,decisions]);
  return {schema:'fp360.programming.report.v1',context:ctx,narrative:p.narrative,units,errors:uniqueErrors,warnings:uniqueWarnings,auditBasis,decisions,pendingWarnings,history:p.auditHistory,stamp,approved:!uniqueErrors.length&&!pendingWarnings.length&&p.review===stamp};
 }
+// The printable master is derived only from the reviewed report, never a new AI generation.
+export function programmingDocument(report){
+ if(report?.schema!=='fp360.programming.report.v1'||!report.approved||report.errors.length||!Array.isArray(report.pendingWarnings)||report.pendingWarnings.length)throw Error('Programación no validada: resuelve las incidencias y confirma la versión actual.');
+ const c=report.context,f=c.facts,n=report.narrative,sections=[];
+ const paragraph=text=>({kind:'paragraph',text:String(text??'')});
+ const table=(headers,rows)=>({kind:'table',headers,rows:rows.map(r=>r.map(x=>String(x??'')))});
+ const add=(title,...blocks)=>sections.push({title,criteria:[],blocks});
+ const sub=(title,value)=>[paragraph(title),paragraph(value)];
+ const titles=['1. Justificación teórica','2. Contextualización en el entorno de aprendizaje','3. Módulo profesional','4. Metodología','5. Evaluación','Anexo. Control de coherencia'];
+ add('Identificación e índice',paragraph(c.code+' | '+c.cycle+' | '+c.edition),paragraph(f.centre+' | '+f.teacher),paragraph('Versión revisada por el docente; no equivale a aprobación institucional.'),{kind:'list',items:titles});
+ add(titles[0],...sub('1.1 Marco normativo',f.law),paragraph('Fecha de contraste: '+f.lawDate),table(['Fuente oficial','Referencia','Huella SHA-256'],(c.legal?.sources||[]).map(x=>[x.title,x.url,x.digest])),...sub('1.2 Principios básicos',n.principles));
+ add(titles[1],...sub('2.1 Características del centro',f.studies),...sub('Proyecto educativo',f.project),...sub('2.2 Características del alumnado',f.group),...sub('2.3 Influencia del entorno',f.environment),paragraph(n.context));
+ add(titles[2],...sub('3.1 Datos identificativos',[c.family,c.cycle,c.code,c.module,c.year,f.hours+' horas',f.weekly].join(' | ')),...sub('3.2 Competencias y cualificaciones profesionales',f.competences),...sub('3.3 Objetivos del título y módulo',f.objectives),paragraph('3.4 Resultados de aprendizaje y criterios de evaluación'));
+ for(const r of c.official?.outcomes||[])add(r.id+' · '+r.text,table(['CE','Texto literal'],r.criteria.map(q=>[q.id,q.text])));
+ add('3.5 Contenidos',paragraph((c.official?.contents||[]).join('\n')));
+ add('3.6 Distribución y diseño de unidades didácticas',table(['Unidad','Horas','RA / CE'],report.units.map(u=>[u.title,u.hours,(u.curriculum?.outcomes||[]).map(r=>r.id+': '+r.criteria.map(q=>q.id).join(', ')).join('; ')])));
+ for(const u of report.units){
+  add(u.title,...sub('Contenidos',u.contents),...sub('Supuesto profesional',u.scenario));
+  for(const s of u.design?.sections||[])add(u.title+' / '+s.title,...structuredClone(s.blocks));
+ }
+ add(titles[3],...sub('4.1 Principios',n.methodPrinciples),...sub('4.2 Estructura',n.method),...sub('4.3 Interdisciplinariedad',n.interdisciplinary),...sub('4.4 Atención a la diversidad',n.diversity),...sub('4.5 Recursos y materiales',f.resources),...sub('4.6 Actividades complementarias',f.activities));
+ const rules=c.evaluation.rules,pct=x=>Number(x.toFixed(6)).toString(),instrument=k=>k==='exam'?'Prueba objetiva':'Portafolio';
+ add(titles[4],...sub('5.1 Sesiones',f.sessions),paragraph('5.2 Calificación: matriz real de evaluación'),table(['Regla','Valor'],[['Mínimo del módulo (%)',rules.moduleMin],['Mínimo por RA (%)',rules.raMin],['Mínimo por CE (%)',rules.ceMin],['Porcentaje de CE exigido (%)',rules.requiredCEPercent],['Exige todos los RA superados',rules.requireAllRA?'Sí':'No'],['Recuperación',rules.recovery==='best'?'Mejor resultado':'Último resultado']]));
+ for(const r of c.evaluation.outcomes)add('Ponderación '+r.id+' · '+pct(r.weight)+' % del módulo',table(['CE','Peso en RA (%)','Peso en módulo (%)','Unidad / instrumento / peso en CE (%)'],r.criteria.map(q=>[q.id,pct(q.weight),pct(r.weight*q.weight/100),q.slots.map(s=>s.unit+' / '+instrument(s.kind)+' / '+pct(s.weight)).join('; ')])));
+ for(const u of report.units)add('Instrumentos · '+u.title,table(['Instrumento','Versión','Elementos','Revisado'],u.instruments.map(i=>[i.type,i.version,i.items,i.approved?'Sí':'No'])),...u.instruments.filter(i=>i.policy).map(i=>paragraph('Política de la prueba: '+JSON.stringify(i.policy))));
+ add('5.3 a 5.7 Procedimientos de evaluación',...sub('5.3 Promoción',f.promotion),...sub('5.4 Acceso y plan de FEOE',f.feoe),...sub('5.5 Asistencia',f.attendance),...sub('5.6 Recuperación y 5.7 pruebas extraordinarias',f.extraordinary));
+ add(titles[5],paragraph('Sin errores estructurales detectados ni avisos pendientes.'),...report.decisions.map(d=>paragraph(d.warning+'\nJustificación docente: '+d.reason+'\nFecha: '+d.at)),paragraph('Huella de revisión: '+report.stamp));
+ return {title:'Programación didáctica',module:c.module,unit:c.edition,audience:'profesorado',sections};
+}
+export async function buildProgrammingPackage(report,config,images,motors){
+ const doc=programmingDocument(report);
+ const pdf=motors.FP360PDF.generatePdf(doc,config,images,{reviewedProgramming:true}),word=await motors.FP360DOCX.generateDocx(doc,config,images,{reviewedProgramming:true});
+ const zip=new JSZip(),files=[['PROGRAMACION_REVISADA.pdf',pdf.bytes],['PROGRAMACION_REVISADA.docx',word.bytes],['PROGRAMACION_REVISADA.html',programmingHtml(report)],['AUDITORIA_PROGRAMACION_RESERVADO.json',JSON.stringify(report,null,2)]];
+ const entries=[];for(const [name,data] of files){const bytes=typeof data==='string'?new TextEncoder().encode(data):new Uint8Array(data);if(!bytes.byteLength)throw Error('Archivo de programación vacío.');const digest=await globalThis.crypto.subtle.digest('SHA-256',bytes);entries.push({name,bytes:bytes.byteLength,sha256:Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')});zip.file(name,bytes);}
+ zip.file('MANIFIESTO.json',JSON.stringify({schema:'fp360.programming.package.v1',stamp:report.stamp,entries,visualReview:'pendiente de comprobar la composición final',institutionalApproval:false},null,2));
+ const bytes=await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'});if(bytes.byteLength>48*1024*1024)throw Error('Paquete de programación superior a 48 MiB.');
+ return {bytes,entries};
+}
 export function programmingHtml(report){
  const e=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const para=v=>'<p style="white-space:pre-wrap">'+e(v||'PENDIENTE')+'</p>';
