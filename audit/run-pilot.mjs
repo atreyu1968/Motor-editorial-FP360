@@ -186,7 +186,7 @@ try{
  assert.equal(await page.locator('#moduleTeacher').isDisabled(),true);
  await page.screenshot({path:path.join(out,'control-modulo.png'),fullPage:true});
  checks.push('Control del módulo: todas las unidades, navegación, informe reservado e inmutabilidad');
- await page.locator('#modulePlanBatch').locator('..').locator('summary').click();
+ await page.getByText('Plan de producción y previsión de peticiones',{exact:true}).click();
  await page.locator('#modulePlanBatch').fill('10');
  await page.locator('#modulePlanBatch').dispatchEvent('change');
  await page.waitForFunction(()=>!document.getElementById('modulePlanExport').disabled);
