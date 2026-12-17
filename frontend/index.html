@@ -863,7 +863,7 @@ async function prodExport(audience){
   });
   await prodSyncAssets(m,key);
   const current=await prod().inspectProduction(M(),U(),validateEditorial);
-  if(key!==edKey()||U()!==u||!current.complete||current.audit.errors||current.base!==report.base||JSON.stringify(current.tasks.map(t=>t.stamp))!==JSON.stringify(report.tasks.map(t=>t.stamp)))throw Error('Contenido, contexto o activos modificados; paquete descartado.');
+  if(key!==edKey()||U()!==u||!current.complete||current.audit.errors||current.base!==report.base||JSON.stringify(current.tasks.map(t=>t.stamp))!==JSON.stringify(report.tasks.map(t=>t.stamp))||JSON.stringify(current.notebookResources)!==JSON.stringify(report.notebookResources))throw Error('Contenido, contexto, audiovisuales o activos modificados; paquete descartado.');
   const ok=await native('export_production',{payload:bytesBase64(result.bytes),audience});prodStatus(ok?'Paquete guardado: '+result.entries.length+' archivos. Revisión visual final pendiente.':'Exportación cancelada.');
  }catch(e){prodStatus(String(e),true)}
  finally{prodBusy=false;$('prodRefresh').disabled=false;$('prodContext').disabled=false;const message=$('prodStatus').textContent;await refreshProduction();$('prodStatus').textContent=message}
