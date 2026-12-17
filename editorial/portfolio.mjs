@@ -82,8 +82,8 @@ export function assess(d,version,evidence,manual={}){
  for(const k of Object.keys(manual))if(!d.activities.some(a=>a.id===k&&a.kind==='open'))fail('Valoración de actividad desconocida: '+k);
  const items=d.activities.map((a,i)=>{
   const v=evidence.answers[i].value;let points=null,comment='';
-  if(a.kind==='choice'){points=v===a.correct?a.points:0;comment=(points?'Correcto. ':'Respuesta incorrecta. ')+'Respuesta de referencia: '+a.options[a.correct];}
-  else if(a.kind==='number'){points=Math.abs(R.number(v)-a.answer)<=a.tolerance+Number.EPSILON*Math.max(1,Math.abs(a.answer))*4?a.points:0;comment=(points?'Correcto. ':'Revisa el cálculo. ')+'Resultado de referencia: '+a.answer+' '+a.unit;}
+  if(a.kind==='choice')points=v===a.correct?a.points:0;
+  else if(a.kind==='number')points=Math.abs(R.number(v)-a.answer)<=a.tolerance+Number.EPSILON*Math.max(1,Math.abs(a.answer))*4?a.points:0;
   else if(Object.hasOwn(manual,a.id)){
    const mark=manual[a.id];obj(mark,['points','comment']);str(mark.comment,2000);
    if(!a.rubric.some(l=>l.points===mark.points))fail('Nivel no incluido en rúbrica: '+a.id);
@@ -97,7 +97,7 @@ export function assess(d,version,evidence,manual={}){
  }
  const criteria=coverage(d).map(c=>({...c,...aggregate(items.filter(i=>i.ce===c.ce))}));
  const outcomes=d.outcomes.map(r=>({ra:r.id,...aggregate(items.filter(i=>r.criteria.some(c=>c.id===i.ce)))}));
- return {schema:'fp360.portfolio.report.v1',version,student:evidence.student,module:d.module,unit:d.unit,items,criteria,outcomes,summary:aggregate(items),status:'REVISIÓN DOCENTE PENDIENTE',warning:'La evidencia local no autentica identidad ni autoría. Puntuación por suma de puntos, no calificación oficial ni aplicación de ponderaciones de programación.'};
+ return {schema:'fp360.portfolio.report.v1',version,student:evidence.student,module:d.module,unit:d.unit,items,criteria,outcomes,summary:aggregate(items),feedback:items.map((i,n)=>({id:i.id,ce:i.ce,points:i.points,max:i.max,text:i.kind==='choice'?(i.points?'Correcto. ':'Respuesta incorrecta. ')+'Respuesta de referencia: '+d.activities[n].options[d.activities[n].correct]:i.kind==='number'?(i.points?'Correcto. ':'Revisa el cálculo. ')+'Resultado de referencia: '+d.activities[n].answer+' '+d.activities[n].unit:i.comment||'Pendiente de valoración docente.'})),status:'REVISIÓN DOCENTE PENDIENTE',warning:'La evidencia local no autentica identidad ni autoría. Puntuación por suma de puntos, no calificación oficial ni aplicación de ponderaciones de programación.'};
 }
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 function runtime(d,R,P){
@@ -105,7 +105,7 @@ function runtime(d,R,P){
  let e=null,verified='',locked=false,closed=false,learningDone=!d.learning,training=null;
  const trainingKey=()=>key()+'.learning';
  const locksKey=()=>key()+'.confirmed';
- let confirmed={};
+ let confirmed=Object.create(null);
  function saveLocks(){try{localStorage.setItem(locksKey(),JSON.stringify(confirmed));return true}catch(err){msg('No se pudo conservar el bloqueo local. Trabaja bajo supervisión docente.');return false}}
  function restoreLocks(){try{const raw=localStorage.getItem(locksKey());if(raw){const old=JSON.parse(raw);for(const [id,v] of Object.entries(old)){const i=d.activities.findIndex(a=>a.id===id);if(i<0||v===null||!R.valid(d.activities[i],v))throw Error('Bloqueo inválido');confirmed[id]=v;e.answers[i].value=v;}}}catch(err){locked=true;msg('Registro de confirmación dañado; consulta al docente.');}}
  function persistTraining(){try{localStorage.setItem(trainingKey(),JSON.stringify(training));return true}catch(err){msg('No se pudo guardar el aprendizaje local.');return false}}
@@ -120,7 +120,7 @@ function runtime(d,R,P){
    else{const l=el('label','Respuesta '+q.unit),x=el('input');x.inputMode='decimal';x.value=training.answers[i]??'';x.oninput=()=>update(x.value);l.append(x);card.append(l);}
    const hint=el('details');hint.append(el('summary','Ver pista'),el('p',q.hint||'Revisa el ejemplo del manual.'));card.append(hint);
    const feedback=el('p');feedback.setAttribute('role','status');const check=el('button','Comprobar y volver a intentar');check.onclick=()=>{const result=P.score([q],[training.answers[i]]).items[0];if(result.ok)training.solved[i]=true;persistTraining();feedback.textContent=result.done?(result.ok?'Correcto. ':'Todavía puedes mejorar. ')+q.feedback:'Completa los campos antes de comprobar.';};card.append(check,feedback);root.append(card);});
-  const next=el('button','Pasar a las actividades evaluables');next.disabled=learningDone;next.onclick=()=>{if(!training.solved.every(Boolean)){msg('Practica y comprueba correctamente todas las actividades antes de avanzar.');return;}training.done=true;learningDone=true;persistTraining();render();msg('Fase de aprendizaje completada. Comienza la evaluación.');};root.append(next);
+  const next=el('button','Pasar a las actividades evaluables');next.disabled=learningDone;next.onclick=()=>{if(!training.solved.every(Boolean)){msg('Practica y comprueba correctamente todas las actividades antes de avanzar.');return;}training.done=true;learningDone=true;persistTraining();render();msg('Fase de aprendizaje completada. Comienza la evaluación.');};root.append(next);root.querySelectorAll('input,button').forEach(x=>{if(locked||closed||e.finished)x.disabled=true;});
  }
  const key=()=> 'fp360.portfolio.'+d.version+'.'+e.student;
  const serial=()=>JSON.stringify(e);
@@ -134,6 +134,7 @@ function runtime(d,R,P){
   $('exit').disabled=!e||locked||closed||!ok;
   $('restore').disabled=!e||closed||e.finished;
   $('progress').textContent=e?e.answers.filter(a=>a.value!==null).length+' / '+d.activities.length+' respuestas · '+(e.finished?'Entrega final':'En elaboración')+(ok?' · Copia verificada':' · Copia pendiente'):'Identifica tu código de entrega.';
+  $('learning').querySelectorAll('input,button').forEach(x=>{if(locked||closed||e.finished)x.disabled=true;});
   $('activities').querySelectorAll('input,textarea,button').forEach(x=>x.disabled=locked||closed||e.finished||!learningDone||Object.hasOwn(confirmed,x.closest('[data-activity]')?.dataset.activity));
  }
  function change(i,v){if(locked||closed||e.finished||!learningDone||Object.hasOwn(confirmed,d.activities[i].id))return;e.answers[i].value=R.valid(d.activities[i],v)?v:null;e.updated=new Date().toISOString();verified='';if(persist())msg('Progreso guardado en este navegador.');refresh()}
@@ -155,7 +156,7 @@ function runtime(d,R,P){
   e=fresh(student);$('student').disabled=true;$('start').disabled=true;
   let raw=null;try{raw=localStorage.getItem(key())}catch(err){msg('Almacenamiento no disponible: trabaja con copias.')}
   if(raw){try{const old=R.check(JSON.parse(raw),d);if(old.student!==student)throw Error('Código distinto');e=old;msg('Progreso recuperado.')}catch(err){locked=true;msg('Estado local dañado. Recupera una copia válida; no se sobrescribirá automáticamente.')}}
-  if(d.lockAnswers)restoreLocks();render();
+  if(d.lockAnswers){restoreLocks();if(e.finished)for(const a of e.answers)if(a.value!==null)confirmed[a.id]=a.value;}render();
  };
  $('download').onclick=()=>{if(!e||locked||closed)return;const url=URL.createObjectURL(new Blob([serial()],{type:'application/json'})),a=el('a');a.href=url;a.download='FP360_'+d.version+'_'+e.student+(e.finished?'_entrega':'_copia')+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);msg('Selecciona el archivo descargado para verificarlo.')};
  $('verify').onclick=()=>$('verifyFile').click();
