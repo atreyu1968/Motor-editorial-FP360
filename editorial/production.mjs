@@ -286,7 +286,7 @@ function visibleTexts(t){
 export function auditCoherence(report,m,u,rules=normalizeAuditRules(u.auditRules)){
  const findings=[],checks=[],push=(severity,code,task,detail)=>findings.push({severity,code,task,detail});
  for(const issue of variantInventoryIssues(u.visualVariants,m.assetInventory))push('error','visual-variant-stale',null,issue);
- if(u.learningCount!=null&&report.tasks.some(t=>t.id==='portfolio')){if(!Number.isInteger(Number(u.learningCount))||Number(u.learningCount)<1||Number(u.learningCount)>30)push('error','learning-count','portfolio','Cantidad de aprendizaje: 1–30.');if(!report.tasks.some(t=>t.id==='practice'))push('error','learning-missing','portfolio','Selecciona la práctica HTML formativa.');const p=report.tasks.find(t=>t.id==='portfolio');if(p.record&&report.tasks.find(t=>t.id==='practice')?.record&&!p.learning)push('error','learning-mismatch','portfolio',p.error||'Fases incompatibles.');}
+ if(u.learningCount!=null&&report.tasks.some(t=>t.id==='portfolio')){if(!Number.isInteger(Number(u.learningCount))||Number(u.learningCount)<1||Number(u.learningCount)>200)push('error','learning-count','portfolio','Cantidad de aprendizaje: 1–200.');if(!report.tasks.some(t=>t.id==='practice'))push('error','learning-missing','portfolio','Selecciona la práctica HTML formativa.');const p=report.tasks.find(t=>t.id==='portfolio');if(p.record&&report.tasks.find(t=>t.id==='practice')?.record&&!p.learning)push('error','learning-mismatch','portfolio',p.error||'Fases incompatibles.');}
  let expected=null;
  if(u.curriculum){try{expected=confirmedCurriculum(m,u);checks.push('Ficha curricular estructurada vigente.')}catch(e){push('error','curriculum-stale',null,'Ficha curricular desactualizada: vuelve a confirmarla.');}}
  else push('warning','curriculum-legacy',null,'Sin ficha estructurada; solo se comprueban referencias literales del contexto anterior.');
@@ -436,7 +436,7 @@ export function planModuleProduction(m,reports,batchSize=20){
    if(t.id==='presentation'){target=goals.slides;note='Objetivo orientativo; depende de la composición.'}
    if(t.id==='infographic'){target=goals.infographics;note='Objetivo orientativo; depende de la composición.'}
    if(t.id==='activities'||t.id==='solutions'){target=goals.activities;note='Objetivo editorial orientativo; no se cuenta por secciones.'}
-   if(t.source==='practice'){target=Math.min(goals.activities,30);actual=candidate?.doc.questions.length??null;}
+   if(t.source==='practice'){target=u.learningCount!=null?quantity(u.learningCount,12,200):Math.min(goals.activities,30);actual=candidate?.doc.questions.length??null;}
    if(t.source==='portfolio'||t.source==='exam'){
     target=t.source==='portfolio'?goals.activities:goals.questions;
     actual=candidate?(t.source==='portfolio'?candidate.doc.activities.length:candidate.doc.questions.length):null;
@@ -546,7 +546,7 @@ export function automaticSettings(u,task,settings){
  const count=(value,max,label)=>{const n=Number(value);if(!Number.isInteger(n)||n<1||n>max)throw Error('Cantidad no válida de '+label+' en '+u.unit);return n};
  if(task.source==='portfolio')return {count:count(u.activityCount,200,'actividades'),minimum:settings.minimum};
  if(task.source==='exam')return {count:count(u.questionCount,1500,'preguntas'),quota:settings.quota,attempts:settings.attempts,minutes:settings.minutes,penalty:settings.penalty,passPercent:settings.passPercent,noRepeat:settings.noRepeat};
- if(task.source==='practice')return {count:u.learningCount!=null?count(u.learningCount,30,'actividades formativas'):Math.min(count(u.activityCount,200,'actividades'),30)};
+ if(task.source==='practice')return {count:u.learningCount!=null?count(u.learningCount,200,'actividades formativas'):Math.min(count(u.activityCount,200,'actividades'),30)};
  return {};
 }
 export async function preflightAutomatic(m,validateEditorial,settings){
