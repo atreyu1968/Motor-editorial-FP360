@@ -10,7 +10,7 @@ use super::{R,err};
 const MAGIC:&[u8;8]=b"FP360E01";
 const HEADER:usize=40;
 const CHUNK:usize=1024*1024;
-const MAX:u64=2*1024*1024*1024;
+const MAX:u64=super::MAX_LIBRARY_FILE;
 fn cipher(password:&str,salt:&[u8])->R<Aes256Gcm>{
  if password.chars().count()<12||password.len()>1024||password.trim().is_empty(){return Err("La contraseña debe tener al menos 12 caracteres y no superar 1024 bytes.".into());}
  let params=Params::new(64*1024,3,1,Some(32)).map_err(|_|"Parámetros de cifrado inválidos.")?;
@@ -21,7 +21,7 @@ fn cipher(password:&str,salt:&[u8])->R<Aes256Gcm>{
 fn nonce(header:&[u8;HEADER],index:u32)->[u8;12]{let mut n=[0;12];n[..8].copy_from_slice(&header[24..32]);n[8..].copy_from_slice(&index.to_be_bytes());n}
 fn aad(header:&[u8;HEADER],index:u32)->[u8;HEADER+4]{let mut a=[0;HEADER+4];a[..HEADER].copy_from_slice(header);a[HEADER..].copy_from_slice(&index.to_be_bytes());a}
 fn expected_size(size:u64)->R<u64>{
- if size==0||size>MAX{return Err("Copia vacía o superior a 2 GiB.".into())}
+ if size==0||size>MAX{return Err("Copia vacía o superior a 32 GiB.".into())}
  Ok(HEADER as u64+size+size.div_ceil(CHUNK as u64)*16)
 }
 pub fn encrypt_file(source:&Path,target:&Path,password:&str)->R<()>{
