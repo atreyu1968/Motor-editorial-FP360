@@ -38,26 +38,19 @@ try {
  assert.equal((await stored()).answers[0].value,first.correct);
  await unlock('incorrecta');
  await dialog.getByText('Contraseña incorrecta.',{exact:true}).waitFor();
- await page.waitForTimeout(1600);
- await unlock(password);
- await dialog.waitFor({state:'hidden'});
- assert.ok(await activity.locator('input[type=radio]').first().isDisabled());
- await page.getByRole('button',{name:'Siguiente',exact:true}).click();
- assert.equal(await activity.getAttribute('data-activity'),assignment.questions[1].id);
- await activity.locator('input[type=radio]').nth(assignment.questions[1].correct).check();
  await page.reload();
  await open();
  assert.match(await dialog.innerText(),/reanudación de sesión supervisada/);
  await unlock(password);
  await dialog.waitFor({state:'hidden'});
- assert.equal(await activity.getAttribute('data-activity'),assignment.questions[1].id);
+ assert.equal(await activity.getAttribute('data-activity'),first.id);
+ assert.ok(await activity.locator('input[type=radio]').first().isDisabled());
  assert.equal((await stored()).invalidated.length,1);
+ await page.getByRole('button',{name:'Siguiente',exact:true}).click();
+ assert.equal(await activity.getAttribute('data-activity'),assignment.questions[1].id);
+ await activity.locator('input[type=radio]').nth(assignment.questions[1].correct).check();
  const current=await stored();
  const old={...current};delete old.invalidated;
- await page.locator('#restoreFile').setInputFiles({name:'anterior.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(old))});
- // The native confirm is auto-dismissed unless explicitly accepted; verify that
- // the restore rejection itself is tested, not merely a cancelled operation.
- await page.waitForTimeout(50);
  page.once('dialog',d=>d.accept());
  await page.locator('#restoreFile').setInputFiles({name:'anterior.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(old))});
  await page.getByText('La copia elimina una invalidación registrada o modifica su respuesta.',{exact:true}).waitFor();
