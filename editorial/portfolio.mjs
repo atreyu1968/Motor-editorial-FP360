@@ -77,8 +77,9 @@ export function evidenceRules(){
   return typeof v==='string'&&v.length<=(a.kind==='short'?250:4000)&&v.trim().length>0;
  }
  function check(e,d){
-  if(!e||Object.keys(e).length!==6||e.schema!=='fp360.portfolio.evidence.v1'||e.version!==d.version||typeof e.student!=='string'||!/^[A-Za-z0-9_-]{1,40}$/.test(e.student)||typeof e.finished!=='boolean'||!Array.isArray(e.answers)||e.answers.length!==d.activities.length||typeof e.updated!=='string'||e.updated.length>35||!Number.isFinite(Date.parse(e.updated)))throw Error('Evidencia incompatible');
-  for(let i=0;i<e.answers.length;i++){const a=e.answers[i];if(!a||Object.keys(a).length!==2||a.id!==d.activities[i].id||!valid(d.activities[i],a.value)||(e.finished&&!d.allowBlank&&a.value===null))throw Error('Respuesta inválida o incompleta: '+d.activities[i].id)}
+  if(!e||Object.keys(e).some(k=>!['schema','version','student','finished','answers','updated','invalidated'].includes(k))||Object.keys(e).length!==(Object.hasOwn(e,'invalidated')?7:6)||e.schema!=='fp360.portfolio.evidence.v1'||e.version!==d.version||typeof e.student!=='string'||!/^[A-Za-z0-9_-]{1,40}$/.test(e.student)||typeof e.finished!=='boolean'||!Array.isArray(e.answers)||e.answers.length!==d.activities.length||typeof e.updated!=='string'||e.updated.length>35||!Number.isFinite(Date.parse(e.updated)))throw Error('Evidencia incompatible');
+  const invalid=e.invalidated??[];if(!Array.isArray(invalid)||invalid.length>d.activities.length||new Set(invalid.map(x=>x?.id)).size!==invalid.length||invalid.some(x=>!x||Object.keys(x).length!==3||!d.activities.some(a=>a.id===x.id)||!['salida de pantalla completa','cambio de pestaña o ventana oculta'].includes(x.reason)||typeof x.at!=='string'||x.at.length>35||!Number.isFinite(Date.parse(x.at))))throw Error('Registro de invalidaciones incompatible');
+  for(let i=0;i<e.answers.length;i++){const a=e.answers[i];if(!a||Object.keys(a).length!==2||a.id!==d.activities[i].id||!valid(d.activities[i],a.value)||(e.finished&&!d.allowBlank&&a.value===null&&!invalid.some(x=>x.id===a.id)))throw Error('Respuesta inválida o incompleta: '+d.activities[i].id)}
   return e;
  }
  return {number,valid,check};
@@ -90,14 +91,16 @@ export function assess(d,version,evidence,manual={}){
  for(const k of Object.keys(manual))if(!d.activities.some(a=>a.id===k&&a.kind==='open'))fail('Valoración de actividad desconocida: '+k);
  const items=d.activities.map((a,i)=>{
   const v=evidence.answers[i].value;let points=null,comment='';
-  if(a.kind==='choice')points=v===a.correct?a.points:0;
+  const incident=evidence.invalidated?.find(x=>x.id===a.id);
+  if(incident){points=0;comment='Actividad invalidada por incidencia de supervisión: '+incident.reason;}
+  else if(a.kind==='choice')points=v===a.correct?a.points:0;
   else if(a.kind==='number')points=Math.abs(R.number(v)-a.answer)<=a.tolerance+Number.EPSILON*Math.max(1,Math.abs(a.answer))*4?a.points:0;
   else if(Object.hasOwn(manual,a.id)){
    const mark=manual[a.id];obj(mark,['points','comment']);str(mark.comment,2000);
    if(!a.rubric.some(l=>l.points===mark.points))fail('Nivel no incluido en rúbrica: '+a.id);
    points=mark.points;comment=mark.comment;
   }
-  return {id:a.id,ce:a.ce,kind:a.kind,points,max:a.points,comment,pending:points===null};
+  return {id:a.id,ce:a.ce,kind:a.kind,points,max:a.points,comment,pending:points===null,...(incident?{invalidation:incident}:{})};
  });
  function aggregate(rows){
   const max=rows.reduce((s,r)=>s+r.max,0),earned=rows.reduce((s,r)=>s+(r.points??0),0),pending=rows.filter(r=>r.pending).length;
@@ -105,7 +108,7 @@ export function assess(d,version,evidence,manual={}){
  }
  const criteria=coverage(d).map(c=>({...c,...aggregate(items.filter(i=>i.ce===c.ce))}));
  const outcomes=d.outcomes.map(r=>({ra:r.id,...aggregate(items.filter(i=>r.criteria.some(c=>c.id===i.ce)))}));
- return {schema:'fp360.portfolio.report.v1',version,student:evidence.student,module:d.module,unit:d.unit,items,criteria,outcomes,summary:aggregate(items),feedback:items.map((i,n)=>({id:i.id,ce:i.ce,points:i.points,max:i.max,text:i.kind==='choice'?(i.points?'Correcto. ':'Respuesta incorrecta. ')+'Respuesta de referencia: '+d.activities[n].options[d.activities[n].correct]:i.kind==='number'?(i.points?'Correcto. ':'Revisa el cálculo. ')+'Resultado de referencia: '+d.activities[n].answer+' '+d.activities[n].unit:i.comment||'Pendiente de valoración docente.'})),status:'REVISIÓN DOCENTE PENDIENTE',warning:'La evidencia local no autentica identidad ni autoría. Puntuación por suma de puntos, no calificación oficial ni aplicación de ponderaciones de programación.'};
+ return {schema:'fp360.portfolio.report.v1',version,student:evidence.student,module:d.module,unit:d.unit,items,criteria,outcomes,summary:aggregate(items),feedback:items.map((i,n)=>({id:i.id,ce:i.ce,points:i.points,max:i.max,text:i.invalidation?i.comment:i.kind==='choice'?(i.points?'Correcto. ':'Respuesta incorrecta. ')+'Respuesta de referencia: '+d.activities[n].options[d.activities[n].correct]:i.kind==='number'?(i.points?'Correcto. ':'Revisa el cálculo. ')+'Resultado de referencia: '+d.activities[n].answer+' '+d.activities[n].unit:i.comment||'Pendiente de valoración docente.'})),status:'REVISIÓN DOCENTE PENDIENTE',warning:'La evidencia local no autentica identidad ni autoría. Puntuación por suma de puntos, no calificación oficial ni aplicación de ponderaciones de programación.'};
 }
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 function runtime(d,R,P,calculatorFactory,guardFactory){
@@ -113,8 +116,11 @@ function runtime(d,R,P,calculatorFactory,guardFactory){
  let e=null,verified='',locked=false,closed=false,learningDone=!d.learning,training=null;
  const trainingKey=()=>key()+'.learning';
  const locksKey=()=>key()+'.confirmed';
- let confirmed=Object.create(null);
- const calculator=calculatorFactory(d.session?.calculator===true),guard=guardFactory(d.session,()=>e&&!closed&&learningDone,()=>e?key():'',()=>{verified='';persist();},()=>{render();refresh();},calculator,()=>e?{version:d.version,student:e.student,finished:e.finished}:null);
+ let confirmed=Object.create(null),currentQuestion=0;
+ const penaltyMode=d.session?.supervised===true&&d.session?.zeroOnViolation===true;
+ const invalidFor=id=>e?.invalidated?.find(x=>x.id===id);
+ const invalidateCurrent=reason=>{if(!penaltyMode||!e||e.finished||!learningDone||!['salida de pantalla completa','cambio de pestaña o ventana oculta'].includes(reason))return;const id=d.activities[currentQuestion]?.id;if(!id||invalidFor(id))return;const incident={id,reason,at:new Date().toISOString()};e.invalidated=[...(e.invalidated||[]),incident];e.updated=incident.at;try{localStorage.setItem(key()+'.invalidated',JSON.stringify(e.invalidated));}catch(err){msg('No se pudo conservar el registro local de invalidación. Consulta al docente.');}};
+ const calculator=calculatorFactory(d.session?.calculator===true),guard=guardFactory(d.session,()=>e&&!closed&&learningDone,()=>e?key():'',reason=>{invalidateCurrent(reason);verified='';persist();},()=>{render();refresh();},calculator,()=>e?{version:d.version,student:e.student,finished:e.finished}:null);
  const blocked=()=>guard.blocked();
  function saveLocks(){try{localStorage.setItem(locksKey(),JSON.stringify(confirmed));return true}catch(err){msg('No se pudo conservar el bloqueo local. Trabaja bajo supervisión docente.');return false}}
  function restoreLocks(){try{const raw=localStorage.getItem(locksKey());if(raw){const old=JSON.parse(raw);for(const [id,v] of Object.entries(old)){const i=d.activities.findIndex(a=>a.id===id);if(i<0||v===null||!R.valid(d.activities[i],v))throw Error('Bloqueo inválido');confirmed[id]=v;e.answers[i].value=v;}}}catch(err){locked=true;msg('Registro de confirmación dañado; consulta al docente.');}}
@@ -139,22 +145,24 @@ function runtime(d,R,P,calculatorFactory,guardFactory){
  function persist(){try{localStorage.setItem(key(),serial());return true}catch(err){msg('Almacenamiento no disponible. Conserva una copia JSON.');return false}}
  function refresh(){
   const invalid=!!$('activities').querySelector('[aria-invalid="true"]');
-  const complete=e&&!blocked()&&!invalid&&(d.allowBlank||e.answers.every(a=>a.value!==null))&&(!d.lockAnswers||d.activities.every(a=>Object.hasOwn(confirmed,a.id))),ok=e&&verified===serial();
+  const complete=e&&!blocked()&&!invalid&&(d.allowBlank||e.answers.every(a=>a.value!==null||invalidFor(a.id)))&&(!d.lockAnswers||d.activities.every(a=>Object.hasOwn(confirmed,a.id)||invalidFor(a.id))),ok=e&&verified===serial();
   $('download').disabled=!e||locked||closed||blocked()||invalid;$('verify').disabled=!e||locked||closed||blocked()||invalid;
   $('finish').disabled=!e||locked||closed||e.finished||!complete||!ok||blocked();
   $('exit').disabled=!e||locked||closed||!ok||blocked()||(d.session?.supervised&&!e.finished);
   $('restore').disabled=!e||closed||e.finished||blocked();
   $('progress').textContent=e?e.answers.filter(a=>a.value!==null).length+' / '+d.activities.length+' respuestas · '+(e.finished?'Entrega final':'En elaboración')+(ok?' · Copia verificada':' · Copia pendiente'):'Identifica tu código de entrega.';
   $('learning').querySelectorAll('input,select,button').forEach(x=>{if(locked||closed||e.finished)x.disabled=true;});
-  $('activities').querySelectorAll('input,textarea,select,button').forEach(x=>x.disabled=locked||closed||e.finished||!learningDone||blocked()||Object.hasOwn(confirmed,x.closest('[data-activity]')?.dataset.activity));
+  $('activities').querySelectorAll('input,textarea,select,button').forEach(x=>x.disabled=locked||closed||e.finished||!learningDone||blocked()||Object.hasOwn(confirmed,x.closest('[data-activity]')?.dataset.activity)||!!invalidFor(x.closest('[data-activity]')?.dataset.activity));
  }
- function change(i,v){if(locked||closed||e.finished||!learningDone||blocked()||Object.hasOwn(confirmed,d.activities[i].id))return;e.answers[i].value=R.valid(d.activities[i],v)?v:null;e.updated=new Date().toISOString();verified='';if(persist())msg('Progreso guardado en este navegador.');refresh()}
+ function change(i,v){if(locked||closed||e.finished||!learningDone||blocked()||(Object.hasOwn(confirmed,d.activities[i].id)||invalidFor(d.activities[i].id)))return;e.answers[i].value=R.valid(d.activities[i],v)?v:null;e.updated=new Date().toISOString();verified='';if(persist())msg('Progreso guardado en este navegador.');refresh()}
  function render(){
   const root=$('activities');root.replaceChildren();
   if(!e){refresh();return}
   renderTraining();if(!learningDone){refresh();return;}
   if(d.lockAnswers)root.append(el('h2','Fase 2 · Demuestra lo aprendido'),el('p','Cada respuesta se confirma una sola vez. Después no se puede modificar. Recibirás la valoración y la explicación de tus resultados tras la corrección docente.'));
+  if(penaltyMode){const nav=el('nav');nav.setAttribute('aria-label','Navegación de preguntas');const previous=el('button','Anterior'),next=el('button','Siguiente');previous.disabled=currentQuestion===0;next.disabled=currentQuestion===d.activities.length-1;previous.onclick=()=>navigate(-1);next.onclick=()=>navigate(1);const position=el('p','Actividad '+(currentQuestion+1)+' de '+d.activities.length+' · Incidencia en la actividad visible: 0 puntos.');nav.append(position,previous,next);root.append(nav);}
   d.activities.forEach((a,i)=>{
+   if(penaltyMode&&i!==currentQuestion)return;
    const card=el('section');card.className='card';card.dataset.activity=a.id;card.append(el('h2','Actividad '+(i+1)+' · '+a.id),el('p',a.ce+' · '+a.difficulty+' · '+a.points+' puntos'),el('p',a.prompt));
    if(a.kind==='choice'){const fs=el('fieldset');fs.append(el('legend','Selecciona una respuesta'));a.options.forEach((v,j)=>{const label=el('label'),x=el('input');x.type='radio';x.name='a'+i;x.checked=e.answers[i].value===j;x.onchange=()=>change(i,j);label.append(x,document.createTextNode(' '+v));fs.append(label)});if(d.allowBlank){const clear=el('button','Dejar en blanco');clear.type='button';clear.onclick=()=>{if(locked||closed||e.finished)return;change(i,null);render()};fs.append(clear)}card.append(fs)}
    else if(a.kind==='multi'){
@@ -167,22 +175,26 @@ function runtime(d,R,P,calculatorFactory,guardFactory){
    }else{const label=el('label',a.kind==='number'?'Respuesta numérica '+a.unit+' (máximo dos decimales; coma o punto; sin separador de miles)':a.kind==='short'?'Respuesta breve exacta':'Respuesta razonada'),x=el(a.kind==='open'?'textarea':'input');if(a.kind==='number'){x.inputMode='decimal';x.title='Máximo dos decimales; coma o punto';x.addEventListener('input',()=>{x.value=x.value.replace(/\./g,',');});x.maxLength=40}else if(a.kind==='short')x.maxLength=250;else{x.rows=6;x.maxLength=4000}x.value=e.answers[i].value??'';x.oninput=()=>{const v=x.value;change(i,R.valid(a,v)?v:null);x.setAttribute('aria-invalid',String(v!==''&&!R.valid(a,v)));refresh()};label.append(x);card.append(label)}
    if(d.allowBlank&&a.kind!=='choice'){const clear=el('button','Dejar en blanco');clear.type='button';clear.onclick=()=>{if(locked||closed||e.finished)return;change(i,null);render()};card.append(clear);}
    if(d.lockAnswers){const done=Object.hasOwn(confirmed,a.id),button=el('button',done?'Respuesta confirmada':'Confirmar respuesta definitiva');button.onclick=()=>{if(locked||closed||e.finished||blocked()||Object.hasOwn(confirmed,a.id)||e.answers[i].value===null){msg('Introduce una respuesta válida.');return;}if(!confirm('¿Confirmar esta respuesta? No podrás modificarla.'))return;confirmed[a.id]=e.answers[i].value;if(!saveLocks()){delete confirmed[a.id];return;}verified='';persist();render();msg('Respuesta registrada. La retroalimentación detallada se entregará tras la corrección.');};card.append(button);}
+   if(invalidFor(a.id)){const note=el('p','Actividad invalidada: 0 puntos. Respuesta conservada. Motivo: '+invalidFor(a.id).reason);note.setAttribute('role','status');card.append(note);}
    root.append(card);
-  });refresh();
+  });refresh();if(penaltyMode){const buttons=root.querySelectorAll('nav button');if(buttons.length===2){buttons[0].disabled=blocked()||currentQuestion===0;buttons[1].disabled=blocked()||currentQuestion===d.activities.length-1;}}
+ }
+ function navigate(delta){if(blocked()||$('activities').querySelector('[aria-invalid="true"]')){msg('Corrige el formato numérico antes de cambiar de actividad.');return;}currentQuestion=Math.max(0,Math.min(d.activities.length-1,currentQuestion+delta));try{localStorage.setItem(key()+'.question',String(currentQuestion));}catch{}render();
  }
  $('start').onclick=()=>{
   if(e)return;const student=$('student').value.trim();if(d.assignedStudent&&student!==d.assignedStudent){msg('Código distinto al asignado.');return}if(!/^[A-Za-z0-9_-]{1,40}$/.test(student)){msg('Introduce el código asignado, sin nombres ni DNI.');return}
   e=fresh(student);$('student').disabled=true;$('start').disabled=true;
   let raw=null;try{raw=localStorage.getItem(key())}catch(err){msg('Almacenamiento no disponible: trabaja con copias.')}
   if(raw){try{const old=R.check(JSON.parse(raw),d);if(old.student!==student)throw Error('Código distinto');e=old;msg('Progreso recuperado.')}catch(err){locked=true;msg('Estado local dañado. Recupera una copia válida; no se sobrescribirá automáticamente.')}}
+  if(penaltyMode){try{const saved=Number(localStorage.getItem(key()+'.question'));if(Number.isInteger(saved)&&saved>=0&&saved<d.activities.length)currentQuestion=saved;const raw=localStorage.getItem(key()+'.invalidated');if(raw){const old=JSON.parse(raw);const merged=[...new Map([...(e.invalidated||[]),...old].map(x=>[x.id,x])).values()];const candidate={...e,invalidated:merged};R.check(candidate,d);e=candidate;persist();}}catch(err){locked=true;msg('Registro de invalidaciones dañado; consulta al docente.');}}
   if(d.lockAnswers){restoreLocks();if(e.finished)for(const a of e.answers)if(a.value!==null)confirmed[a.id]=a.value;}render();if(learningDone)guard.activate();
  };
  $('download').onclick=()=>{if(!e||locked||closed||blocked()||$('activities').querySelector('[aria-invalid="true"]'))return;const url=URL.createObjectURL(new Blob([serial()],{type:'application/json'})),a=el('a');a.href=url;a.download='FP360_'+d.version+'_'+e.student+(e.finished?'_entrega':'_copia')+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);msg('Selecciona el archivo descargado para verificarlo.')};
  $('verify').onclick=()=>{if(!blocked())$('verifyFile').click();};
  $('verifyFile').onchange=async()=>{const f=$('verifyFile').files[0];$('verifyFile').value='';if(!f||!e||locked||closed||blocked())return;try{if(f.size>4000000)throw Error('Archivo demasiado grande');const raw=await f.text();R.check(JSON.parse(raw),d);if(blocked()||raw!==serial())throw Error('No coincide exactamente con el estado actual o la sesión está bloqueada');verified=serial();msg('Copia verificada.')}catch(err){verified='';msg(err.message)}refresh()};
  $('restore').onclick=()=>{if(!blocked())$('restoreFile').click();};
- $('restoreFile').onchange=async()=>{const f=$('restoreFile').files[0];$('restoreFile').value='';if(!f||!e||e.finished||closed||blocked())return;try{if(f.size>4000000)throw Error('Archivo demasiado grande');const incoming=R.check(JSON.parse(await f.text()),d);if(incoming.student!==e.student||e.finished||closed||blocked())throw Error('Código o estado incompatible');if(!confirm('¿Recuperar copia y sustituir el progreso local?'))return;if(d.lockAnswers&&Object.entries(confirmed).some(([id,v])=>incoming.answers.find(a=>a.id===id)?.value!==v))throw Error('La copia modifica una respuesta ya confirmada.');e=incoming;locked=false;verified='';persist();render()}catch(err){msg(err.message)}};
- $('finish').onclick=()=>{if(!e||locked||closed||blocked()||e.finished||$('activities').querySelector('[aria-invalid="true"]')||verified!==serial()||(!d.allowBlank&&e.answers.some(a=>a.value===null))||(d.lockAnswers&&!d.activities.every(a=>Object.hasOwn(confirmed,a.id))))return;if(!confirm('¿Cerrar la edición? Tendrás que descargar y verificar la entrega final.'))return;e.finished=true;e.updated=new Date().toISOString();verified='';persist();render();msg('Descarga y verifica la entrega final antes de salir.')};
+ $('restoreFile').onchange=async()=>{const f=$('restoreFile').files[0];$('restoreFile').value='';if(!f||!e||e.finished||closed||blocked())return;try{if(f.size>4000000)throw Error('Archivo demasiado grande');const incoming=R.check(JSON.parse(await f.text()),d);if(incoming.student!==e.student||e.finished||closed||blocked())throw Error('Código o estado incompatible');if(!confirm('¿Recuperar copia y sustituir el progreso local?'))return;if(d.lockAnswers&&Object.entries(confirmed).some(([id,v])=>incoming.answers.find(a=>a.id===id)?.value!==v))throw Error('La copia modifica una respuesta ya confirmada.');if((e.invalidated||[]).some(x=>!incoming.invalidated?.some(y=>y.id===x.id&&y.reason===x.reason&&y.at===x.at)))throw Error('La copia elimina una invalidación registrada.');e=incoming;locked=false;verified='';persist();render()}catch(err){msg(err.message)}};
+ $('finish').onclick=()=>{if(!e||locked||closed||blocked()||e.finished||$('activities').querySelector('[aria-invalid="true"]')||verified!==serial()||(!d.allowBlank&&e.answers.some(a=>a.value===null&&!invalidFor(a.id)))||(d.lockAnswers&&!d.activities.every(a=>Object.hasOwn(confirmed,a.id)||invalidFor(a.id))))return;if(!confirm('¿Cerrar la edición? Tendrás que descargar y verificar la entrega final.'))return;e.finished=true;e.updated=new Date().toISOString();verified='';persist();render();msg('Descarga y verifica la entrega final antes de salir.')};
  $('exit').onclick=()=>{if(!e||locked||closed||blocked()||verified!==serial()||(d.session?.supervised&&!e.finished))return;persist();closed=true;guard.end();refresh();msg('Salida controlada. Puedes cerrar la pestaña. Entrega al docente el JSON finalizado.')};
  window.addEventListener('beforeunload',event=>{if(e&&!closed&&verified!==serial()){event.preventDefault();event.returnValue=''}});
  if(d.assignedStudent){$('student').value=d.assignedStudent;$('student').readOnly=true;}refresh();
@@ -207,15 +219,15 @@ export function normalizeSessionPolicy(p){
  if(!p||typeof p!=='object'||typeof p.calculator!=='boolean'||typeof p.supervised!=='boolean')fail('Política de sesión inválida');
  if(!p.supervised)return {supervised:false,calculator:p.calculator};
  if(typeof p.salt!=='string'||!/^[a-f0-9]{32}$/.test(p.salt)||typeof p.verifier!=='string'||!/^[a-f0-9]{64}$/.test(p.verifier)||p.iterations!==PIN_ITERATIONS)fail('Configura la contraseña docente antes de activar la supervisión.');
- return {supervised:true,calculator:p.calculator,salt:p.salt,verifier:p.verifier,iterations:p.iterations};
+ return {supervised:true,calculator:p.calculator,salt:p.salt,verifier:p.verifier,iterations:p.iterations,...(p.zeroOnViolation===true?{zeroOnViolation:true}:{})};
 }
-export async function makeSessionPolicy(supervised,calculator,password){
+export async function makeSessionPolicy(supervised,calculator,password,zeroOnViolation=false){
  if(!supervised)return normalizeSessionPolicy({supervised:false,calculator:!!calculator});
  if(typeof password!=='string'||password.length<8||password.length>128||!password.trim())fail('Contraseña docente de 8 a 128 caracteres.');
  const salt=crypto.getRandomValues(new Uint8Array(16)),hex=x=>Array.from(x,b=>b.toString(16).padStart(2,'0')).join('');
  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveBits']);
  const verifier=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt,iterations:PIN_ITERATIONS},key,256);
- return normalizeSessionPolicy({supervised:true,calculator:!!calculator,salt:hex(salt),verifier:hex(new Uint8Array(verifier)),iterations:PIN_ITERATIONS});
+ return normalizeSessionPolicy({supervised:true,calculator:!!calculator,salt:hex(salt),verifier:hex(new Uint8Array(verifier)),iterations:PIN_ITERATIONS,zeroOnViolation});
 }
 // A local HTML is not a secure kiosk: this records/blocks normal UI use only.
 // No claim of identifying AI, preventing OS shortcuts or authenticating evidence.
@@ -233,12 +245,12 @@ export function supervisionGuard(policy,active,storageKey,save,refresh,calculato
  const add=kind=>{if(events.length<500)events.push({at:new Date().toISOString(),kind});persist();};
  function show(){
   box.hidden=false;box.style.display='block';title.textContent=locked?'Actividad bloqueada':'Iniciar en pantalla completa';
-  message.textContent=locked?'Incidencia: '+reason+'. Solicita al docente el desbloqueo.':'La evaluación requiere pantalla completa. Salir de ella o cambiar de pestaña bloqueará la sesión. No es un sistema seguro de vigilancia del dispositivo.';
+  message.textContent=locked?'Incidencia: '+reason+'. Solicita al docente el desbloqueo.'+(policy.zeroOnViolation?' Si la incidencia ocurrió durante la evaluación, la actividad visible queda invalidada con 0 puntos.':''):'La evaluación requiere pantalla completa. Salir de ella o cambiar de pestaña bloqueará la sesión. No es un sistema seguro de vigilancia del dispositivo.';
   password.hidden=!locked;button.textContent=locked?'Desbloquear y volver a pantalla completa':'Entrar en pantalla completa';calculator?.setLocked(true);
   for(const node of document.querySelectorAll('header,main,footer,.band'))node.inert=true;
  }
  function hide(){box.hidden=true;box.style.display='none';calculator?.setLocked(false);for(const node of document.querySelectorAll('header,main,footer,.band'))node.inert=false;}
- function lock(why){if(!started||ended||!active()||locked)return;locked=true;reason=why;save();add(why);show();refresh();}
+ function lock(why){if(!started||ended||!active()||locked)return;locked=true;reason=why;save(why);add(why);show();refresh();}
  async function verify(value){
   const salt=Uint8Array.from(policy.salt.match(/../g),x=>parseInt(x,16));
   const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(value),'PBKDF2',false,['deriveBits']);
