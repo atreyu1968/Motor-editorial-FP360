@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import {normalizeVisualVariants,variantInventoryIssues} from './visual.mjs';
 import {validatePractice} from './practice.mjs';
 import {validatePortfolio,coverage} from './portfolio.mjs';
 import {validateBank,bankCoverage,assignExam,buildExamHtml} from './exam.mjs';
@@ -73,7 +74,7 @@ function validateSelected(d,r,m,u,validateEditorial){
 export async function inspectProduction(m,u,validateEditorial){
  const p=normalizeProduction(u.production),selected=definitions.filter(d=>(u.selected||[]).includes(d.resource));
  const rules=normalizeAuditRules(u.auditRules);
- const context=[pick(m,moduleFields),pick(u,unitFields)];if(m.visualProfile)context.push({visualProfile:m.visualProfile});if(u.curriculum||rules.length)context.push({curriculum:u.curriculum??null,auditRules:rules});
+ const context=[pick(m,moduleFields),pick(u,unitFields)];if(m.visualProfile)context.push({visualProfile:m.visualProfile});if(Object.keys(u.visualVariants||{}).length)context.push({visualVariants:normalizeVisualVariants(u.visualVariants)});if(u.curriculum||rules.length)context.push({curriculum:u.curriculum??null,auditRules:rules});
  const base=await hash(context);
  const contextReady=!!String(m.module||'').trim()&&!!String(u.unit||'').trim()&&!!String(m.sources||'').trim()&&!!String(u.ra||'').trim()&&!!String(u.ce||'').trim()&&!!String(u.contents||'').trim();
  const contextApproved=contextReady&&p.contextReview===base;
@@ -200,6 +201,7 @@ function visibleTexts(t){
 }
 export function auditCoherence(report,m,u,rules=normalizeAuditRules(u.auditRules)){
  const findings=[],checks=[],push=(severity,code,task,detail)=>findings.push({severity,code,task,detail});
+ for(const issue of variantInventoryIssues(u.visualVariants,m.assetInventory))push('error','visual-variant-stale',null,issue);
  let expected=null;
  if(u.curriculum){try{expected=confirmedCurriculum(m,u);checks.push('Ficha curricular estructurada vigente.')}catch(e){push('error','curriculum-stale',null,'Ficha curricular desactualizada: vuelve a confirmarla.');}}
  else push('warning','curriculum-legacy',null,'Sin ficha estructurada; solo se comprueban referencias literales del contexto anterior.');
@@ -663,9 +665,9 @@ export function forkModuleEdition(source,options,newId){
  const m=structuredClone(source),seen=new Set([source.id,...source.units.map(u=>u.id),...source.units.flatMap(u=>editionMaterialFields.flatMap(k=>(u[k]||[]).map(r=>r.id)))]);
  const fresh=()=>{const id=newId();if(!validId(id)||id.length>60||seen.has(id))throw Error('Identificador nuevo inválido.');seen.add(id);return id;};
  m.id=fresh();m.edition=edition;m.approved=false;
- if(!options.originals){m.assetInventory='';m.identity='ask';m.assets='';}
+ if(!options.originals){m.assetInventory='';m.identity='ask';m.assets='';delete m.programmingVariants;}
  for(const u of m.units){
-  u.id=fresh();const ids=new Map();
+  u.id=fresh();if(!options.originals)delete u.visualVariants;const ids=new Map();
   for(const field of editionMaterialFields){
    u[field]=fields.includes(field)?(u[field]||[]).map(r=>{const id=fresh();ids.set(r.id,id);return {...r,id};}):[];
   }
@@ -898,6 +900,7 @@ export function decideProgrammingWarning(previous,report,warning,reason,at=new D
 }
 export async function inspectProgramming(m,record,validateEditorial){
  const p=normalizeProgramming(m.programming),ctx=programmingContext(m,record),basis=await hash(ctx),errors=[],warnings=[];
+ const programmingVariants=normalizeVisualVariants(m.programmingVariants,['cover']);errors.push(...variantInventoryIssues(programmingVariants,m.assetInventory,['cover']));
  for(const [id,label] of programmingManualFields)if(!p.facts[id])errors.push('Dato manual pendiente: '+label);
  if(!ctx.edition)errors.push('Curso académico pendiente.');
  if(!m.module||!m.code||!m.sources)errors.push('Identificación o fuente curricular pendiente.');
@@ -944,7 +947,7 @@ export async function inspectProgramming(m,record,validateEditorial){
  }
  warnings.push('La revisión estructural no certifica la vigencia legal ni la calidad pedagógica. Contraste docente e institucional obligatorio.');
  const uniqueErrors=[...new Set(errors)],uniqueWarnings=[...new Set(warnings)];
- const auditBasis=await hash([ctx,p.narrative,p.narrativeBasis,units,uniqueErrors,uniqueWarnings]);
+ const auditBasis=await hash([ctx,p.narrative,p.narrativeBasis,units,uniqueErrors,uniqueWarnings,programmingVariants]);
  const round=p.auditHistory.find(r=>r.basis===auditBasis&&JSON.stringify(r.errors)===JSON.stringify(uniqueErrors)&&JSON.stringify(r.warnings)===JSON.stringify(uniqueWarnings));
  const decisions=round?.decisions||[],pendingWarnings=uniqueWarnings.filter(w=>!decisions.some(d=>d.warning===w));
  const stamp=await hash([auditBasis,decisions]);
