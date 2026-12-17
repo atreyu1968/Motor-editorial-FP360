@@ -190,13 +190,13 @@ function runtime(d,R,P,calculatorFactory,guardFactory){
   if(d.lockAnswers){restoreLocks();if(e.finished)for(const a of e.answers)if(a.value!==null)confirmed[a.id]=a.value;}render();if(learningDone)guard.activate();
  };
  $('download').onclick=()=>{if(!e||locked||closed||blocked()||$('activities').querySelector('[aria-invalid="true"]'))return;const url=URL.createObjectURL(new Blob([serial()],{type:'application/json'})),a=el('a');a.href=url;a.download='FP360_'+d.version+'_'+e.student+(e.finished?'_entrega':'_copia')+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);msg('Selecciona el archivo descargado para verificarlo.')};
- $('verify').onclick=()=>{if(!blocked())$('verifyFile').click();};
- $('verifyFile').onchange=async()=>{const f=$('verifyFile').files[0];$('verifyFile').value='';if(!f||!e||locked||closed||blocked())return;try{if(f.size>4000000)throw Error('Archivo demasiado grande');const raw=await f.text();R.check(JSON.parse(raw),d);if(blocked()||raw!==serial())throw Error('No coincide exactamente con el estado actual o la sesión está bloqueada');verified=serial();msg('Copia verificada.')}catch(err){verified='';msg(err.message)}refresh()};
- $('restore').onclick=()=>{if(!blocked())$('restoreFile').click();};
- $('restoreFile').onchange=async()=>{const f=$('restoreFile').files[0];$('restoreFile').value='';if(!f||!e||e.finished||closed||blocked())return;try{if(f.size>4000000)throw Error('Archivo demasiado grande');const incoming=R.check(JSON.parse(await f.text()),d);if(incoming.student!==e.student||e.finished||closed||blocked())throw Error('Código o estado incompatible');if(!confirm('¿Recuperar copia y sustituir el progreso local?'))return;if(d.lockAnswers&&Object.entries(confirmed).some(([id,v])=>incoming.answers.find(a=>a.id===id)?.value!==v))throw Error('La copia modifica una respuesta ya confirmada.');if((e.invalidated||[]).some(x=>!incoming.invalidated?.some(y=>y.id===x.id&&y.reason===x.reason&&y.at===x.at)))throw Error('La copia elimina una invalidación registrada.');e=incoming;locked=false;verified='';persist();render()}catch(err){msg(err.message)}};
+ $('verify').onclick=()=>{if(!blocked()){guard.fileDialog();$('verifyFile').click();}};
+ $('verifyFile').onchange=async()=>{guard.fileDialogEnded();const f=$('verifyFile').files[0];$('verifyFile').value='';if(!f||!e||locked||closed||blocked())return;try{if(f.size>4000000)throw Error('Archivo demasiado grande');const raw=await f.text();R.check(JSON.parse(raw),d);if(blocked()||raw!==serial())throw Error('No coincide exactamente con el estado actual o la sesión está bloqueada');verified=serial();msg('Copia verificada.')}catch(err){verified='';msg(err.message)}refresh()};
+ $('restore').onclick=()=>{if(!blocked()){guard.fileDialog();$('restoreFile').click();}};
+ $('restoreFile').onchange=async()=>{guard.fileDialogEnded();const f=$('restoreFile').files[0];$('restoreFile').value='';if(!f||!e||e.finished||closed||blocked())return;try{if(f.size>4000000)throw Error('Archivo demasiado grande');const incoming=R.check(JSON.parse(await f.text()),d);if(incoming.student!==e.student||e.finished||closed||blocked())throw Error('Código o estado incompatible');if(!confirm('¿Recuperar copia y sustituir el progreso local?'))return;if(d.lockAnswers&&Object.entries(confirmed).some(([id,v])=>incoming.answers.find(a=>a.id===id)?.value!==v))throw Error('La copia modifica una respuesta ya confirmada.');if((e.invalidated||[]).some(x=>!incoming.invalidated?.some(y=>y.id===x.id&&y.reason===x.reason&&y.at===x.at)))throw Error('La copia elimina una invalidación registrada.');e=incoming;locked=false;verified='';persist();render()}catch(err){msg(err.message)}};
  $('finish').onclick=()=>{if(!e||locked||closed||blocked()||e.finished||$('activities').querySelector('[aria-invalid="true"]')||verified!==serial()||(!d.allowBlank&&e.answers.some(a=>a.value===null&&!invalidFor(a.id)))||(d.lockAnswers&&!d.activities.every(a=>Object.hasOwn(confirmed,a.id)||invalidFor(a.id))))return;if(!confirm('¿Cerrar la edición? Tendrás que descargar y verificar la entrega final.'))return;e.finished=true;e.updated=new Date().toISOString();verified='';persist();render();msg('Descarga y verifica la entrega final antes de salir.')};
  $('exit').onclick=()=>{if(!e||locked||closed||blocked()||verified!==serial()||(d.session?.supervised&&!e.finished))return;persist();closed=true;guard.end();refresh();msg('Salida controlada. Puedes cerrar la pestaña. Entrega al docente el JSON finalizado.')};
- window.addEventListener('beforeunload',event=>{if(e&&!closed&&verified!==serial()){event.preventDefault();event.returnValue=''}});
+ window.addEventListener('beforeunload',event=>{if(e&&!closed&&(d.session?.supervised||verified!==serial())){event.preventDefault();event.returnValue=''}});
  if(d.assignedStudent){$('student').value=d.assignedStudent;$('student').readOnly=true;}refresh();
 }
 export function buildPortfolioHtml(d,version,images={},draft=true,learning=null,session=null){
@@ -232,9 +232,9 @@ export async function makeSessionPolicy(supervised,calculator,password,zeroOnVio
 // A local HTML is not a secure kiosk: this records/blocks normal UI use only.
 // No claim of identifying AI, preventing OS shortcuts or authenticating evidence.
 export function supervisionGuard(policy,active,storageKey,save,refresh,calculator,identity=()=>null){
- let locked=false,started=false,ended=false,entered=false,busy=false,events=[],reason='',lastAttempt=0;
+ let locked=false,started=false,ended=false,entered=false,busy=false,events=[],reason='',lastAttempt=0,dialogUntil=0;
  const enabled=policy?.supervised===true;
- if(!enabled)return {blocked:()=>false,activate(){},end(){}};
+ if(!enabled)return {blocked:()=>false,activate(){},end(){},fileDialog(){},fileDialogEnded(){}};
  const box=document.createElement('section');box.hidden=true;box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');
  box.style.cssText='position:fixed;inset:0;z-index:10000;background:#edf2f5;color:#193548;overflow:auto;padding:32px;display:none;';
  const title=document.createElement('h2'),message=document.createElement('p'),password=document.createElement('input'),button=document.createElement('button'),status=document.createElement('p');
@@ -250,7 +250,7 @@ export function supervisionGuard(policy,active,storageKey,save,refresh,calculato
   for(const node of document.querySelectorAll('header,main,footer,.band'))node.inert=true;
  }
  function hide(){box.hidden=true;box.style.display='none';calculator?.setLocked(false);for(const node of document.querySelectorAll('header,main,footer,.band'))node.inert=false;}
- function lock(why){if(!started||ended||!active()||locked)return;locked=true;reason=why;save(why);add(why);show();refresh();}
+ function lock(why){if(!started||ended||!active()||locked)return;locked=true;reason=Date.now()<dialogUntil?'interrupción durante diálogo de archivo autorizado':why;dialogUntil=0;save(reason);add(reason);show();refresh();}
  async function verify(value){
   const salt=Uint8Array.from(policy.salt.match(/../g),x=>parseInt(x,16));
   const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(value),'PBKDF2',false,['deriveBits']);
@@ -284,7 +284,8 @@ export function supervisionGuard(policy,active,storageKey,save,refresh,calculato
  for(const type of ['copy','cut','paste','contextmenu'])document.addEventListener(type,event=>{if(started&&!ended&&active()&&entered&&!locked&&!box.contains(event.target)){event.preventDefault();}},true);
  document.addEventListener('keydown',event=>{if(started&&!ended&&active()&&entered&&!locked&&((event.ctrlKey||event.metaKey)&&['c','v','x','p','s','u'].includes(event.key.toLowerCase()))){event.preventDefault();}},true);
  const exportLog=document.createElement('button');exportLog.type='button';exportLog.textContent='Descargar registro de incidencias';exportLog.onclick=()=>{if(!identity())return;const a=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify({schema:'fp360.supervision.v1',...identity(),events,warning:'Registro local orientativo, no prueba de uso de IA ni de autoría.'},null,2)],{type:'application/json'}));a.href=url;a.download='FP360_incidencias_'+(identity()?.version||'sesion')+'_'+(identity()?.student||'sin_codigo')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);};document.querySelector('main').append(exportLog);
- return {blocked:()=>enabled&&started&&!ended&&(locked||!entered||!document.fullscreenElement),activate(){
+ for(const id of ['verifyFile','restoreFile'])document.getElementById(id)?.addEventListener('cancel',()=>{dialogUntil=0;});
+ return {fileDialog(){dialogUntil=Date.now()+1500;},fileDialogEnded(){dialogUntil=0;},blocked:()=>enabled&&started&&!ended&&(locked||!entered||!document.fullscreenElement),activate(){
   if(started||ended||!active())return;started=true;
   try{const raw=localStorage.getItem(logKey());if(raw){const old=JSON.parse(raw);events=Array.isArray(old.events)?old.events.slice(0,500):[];if(old.entered||old.locked){entered=true;locked=true;reason='reanudación de sesión supervisada';add(reason);}}}catch(e){locked=true;reason='registro local no disponible';}
   show();refresh();
