@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import {normalizeVisualVariants,variantInventoryIssues,effectiveLearningProfile} from './visual.mjs';
 import {validatePractice} from './practice.mjs';
-import {validatePortfolio,coverage,studentDocument} from './portfolio.mjs';
+import {validatePortfolio,coverage,studentDocument,normalizeSessionPolicy} from './portfolio.mjs';
 import {validateBank,bankCoverage,assignExam,buildExamHtml} from './exam.mjs';
 import {validatePlanForModule} from './gradebook.mjs';
 import {normalizeCurriculum,confirmedCurriculum,generationContext,batchProgress,generationSpec,verifyGeneration,createBatch,batchRequest,acceptBatch,finishBatch} from './visual.mjs';
@@ -137,7 +137,7 @@ export function notebookResourceHtml(resources){
 export async function inspectProduction(m,u,validateEditorial){
  const p=normalizeProduction(u.production),selected=definitions.filter(d=>(u.selected||[]).includes(d.resource));
  const rules=normalizeAuditRules(u.auditRules);
- const context=[pick(m,moduleFields),pick(u,unitFields)];if(m.visualProfile)context.push({visualProfile:m.visualProfile});if(m.learningProfile||u.learningProfile)context.push({learningProfile:effectiveLearningProfile(m,u)});if(Object.keys(u.visualVariants||{}).length)context.push({visualVariants:normalizeVisualVariants(u.visualVariants)});if(u.learningCount!=null)context.push({learningCount:Number(u.learningCount)});if(u.curriculum||rules.length)context.push({curriculum:u.curriculum??null,auditRules:rules});
+ const context=[pick(m,moduleFields),pick(u,unitFields)];if(m.visualProfile)context.push({visualProfile:m.visualProfile});if(m.learningProfile||u.learningProfile)context.push({learningProfile:effectiveLearningProfile(m,u)});if(Object.keys(u.visualVariants||{}).length)context.push({visualVariants:normalizeVisualVariants(u.visualVariants)});if(u.learningCount!=null)context.push({learningCount:Number(u.learningCount)});if(u.sessionPolicy||m.sessionPolicy)context.push({sessionPolicy:normalizeSessionPolicy(u.sessionPolicy||m.sessionPolicy)});if(u.curriculum||rules.length)context.push({curriculum:u.curriculum??null,auditRules:rules});
  const base=await hash(context);
  const contextReady=!!String(m.module||'').trim()&&!!String(u.unit||'').trim()&&!!String(m.sources||'').trim()&&!!String(u.ra||'').trim()&&!!String(u.ce||'').trim()&&!!String(u.contents||'').trim();
  const contextApproved=contextReady&&p.contextReview===base;
@@ -163,7 +163,7 @@ export async function inspectProduction(m,u,validateEditorial){
   const stamp=record?await hash([base,d.id,record.id,record.doc,upstream.map(t=>t?.stamp||null)]):'';
   const approved=ready&&!!stamp&&p.reviews[d.id]===stamp;
   const status=approved?'revisado':!record?'pendiente':!ready?'bloqueado':p.reviews[d.id]?'desactualizado':'por revisar';
-  tasks.push({...d,options:options.map(r=>({id:r.id,title:r.doc.title,created:r.created})),compatible,record,stamp,approved,ready,status,error:error||learningError,deps,...(learning?{learning}:{}),...(dual?{dual:true}: {})});
+  tasks.push({...d,options:options.map(r=>({id:r.id,title:r.doc.title,created:r.created})),compatible,record,stamp,approved,ready,status,error:error||learningError,deps,...(learning?{learning}:{}),...(dual?{dual:true}: {}),...((u.sessionPolicy||m.sessionPolicy)?{sessionPolicy:normalizeSessionPolicy(u.sessionPolicy||m.sessionPolicy)}:{})});
  }
  const result={base,contextReady,contextApproved,identityReady,tasks,complete:selected.length>0&&contextApproved&&identityReady&&tasks.every(t=>t.approved)};
  result.notebookResources=await inspectNotebookResources(u,result,m.mediaInventory);result.audit=auditCoherence(result,m,u,rules);return result;
@@ -222,9 +222,9 @@ export async function renderProductionTask(t,aud,config,images,motors,{draft=fal
    }
    if(t.source==='practice'){
     if(aud==='profesorado')return [file('maestro_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))];
-    const scorm=t.id==='scorm';return [file(scorm?'SCORM.zip':'practica.html',(await motors.FP360PRACTICE.generatePractice(d,id,images,{scorm,draft})).bytes)];
+    const scorm=t.id==='scorm';return [file(scorm?'SCORM.zip':'practica.html',(await motors.FP360PRACTICE.generatePractice(d,id,images,{scorm,draft,calculator:t.sessionPolicy?.calculator===true})).bytes)];
    }
-   if(t.source==='portfolio')return aud==='profesorado'?[file('maestro_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))]:[file('portafolio.html',motors.FP360PORTFOLIO.buildPortfolioHtml(d,id,images,draft,t.learning||null))];
+   if(t.source==='portfolio')return aud==='profesorado'?[file('maestro_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))]:[file('portafolio.html',motors.FP360PORTFOLIO.buildPortfolioHtml(d,id,images,draft,t.learning||null,t.sessionPolicy||null))];
    if(t.source==='exam')return [file('banco_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))];
    if(t.source==='grade')return [file('reglas_RESERVADO.json',JSON.stringify({schema:'fp360.production.grade-rules.v1',...d},null,2))];
    throw Error('Material no admitido.');
