@@ -1,0 +1,28 @@
+name: Review Motor memory evidence
+on:
+  push:
+    branches: [fp360-linux-pilot]
+    paths:
+      - .github/workflows/review-memory.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: motor-memory-evidence
+          run-id: 50187610847
+          github-token: ${{ github.token }}
+          path: evidence
+      - run: |
+          python3 - <<'PY'
+          import json,statistics
+          from pathlib import Path
+          rows=[json.loads(x) for x in Path("evidence/memory.jsonl").read_text().splitlines()]
+          assert len(rows)==3
+          assert all(r["schema"]=="fp360.app-memory.v1" and r["complete"] and r["pss_kib"]>0 for r in rows)
+          print(json.dumps({"samples":rows,"median_mib":statistics.median(r["pss_kib"] for r in rows)/1024}))
+          PY
