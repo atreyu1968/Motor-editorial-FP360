@@ -51,10 +51,11 @@ try {
  await activity.locator('input[type=radio]').nth(assignment.questions[1].correct).check();
  const current=await stored();
  const old={...current};delete old.invalidated;
- page.once('dialog',d=>d.accept());
  await page.locator('#restoreFile').setInputFiles({name:'anterior.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(old))});
+ await page.getByRole('dialog',{name:'Confirmación de actividad'}).getByRole('button',{name:'Confirmar',exact:true}).click();
  await page.getByText('La copia elimina una invalidación registrada o modifica su respuesta.',{exact:true}).waitFor();
  assert.equal((await stored()).invalidated.length,1);
+ assert.equal(await page.evaluate(()=>!!document.fullscreenElement),true);
  await page.getByRole('button',{name:'Siguiente',exact:true}).click();
  const last=assignment.questions.at(-1);
  await activity.locator('input[type=radio]').nth(last.correct).check();
@@ -67,7 +68,7 @@ try {
   return JSON.parse(raw);
  }
  await backup();
- page.once('dialog',d=>d.accept());await page.locator('#finish').click();
+ await page.locator('#finish').click();await page.getByRole('dialog',{name:'Confirmación de actividad'}).getByRole('button',{name:'Confirmar',exact:true}).click();
  assert.equal(await page.evaluate(()=>!!document.fullscreenElement),true);
  const final=await backup();
  assert.equal(final.finished,true);
