@@ -1,0 +1,38 @@
+name: Linux DEB pilot
+on:
+  push:
+    branches: [fp360-linux-pilot]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build in Debian 13
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src debian:13 bash -ec '
+            apt-get update
+            apt-get install -y --no-install-recommends build-essential curl ca-certificates pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev python3 nodejs npm file
+            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            export PATH="/root/.cargo/bin:$PATH"
+            npm install
+            python3 audit/sync-adg-curriculum.py
+            npm test
+            npm run tauri -- icon assets/icon.svg
+            cargo test --manifest-path src-tauri/Cargo.toml
+            npm run tauri -- build --bundles deb
+            for deb in src-tauri/target/release/bundle/deb/*.deb; do
+              dpkg-deb --info "$deb"
+              sha256sum "$deb" > "$deb.sha256"
+            done
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: motor-editorial-linux-pilot
+          path: src-tauri/target/release/bundle/deb/
+          if-no-files-found: error

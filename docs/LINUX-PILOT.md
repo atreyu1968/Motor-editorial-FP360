@@ -1,0 +1,2 @@
+# Piloto Linux FP360 OS
+Rama experimental separada. Configuración específica Linux DEB; Windows no cambia. CI compila en Debian 13, genera iconos, sincroniza currículo y ejecuta pruebas existentes. Node y Rust del entorno no están fijados todavía; npm install sin lock confirmado, no reproducible. Pendientes instalación, arranque gráfico, almacenamiento, exportaciones, rendimiento y licencias. No distribuir como versión estable.
