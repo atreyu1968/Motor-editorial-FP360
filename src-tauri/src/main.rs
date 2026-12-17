@@ -140,7 +140,11 @@ fn asset_slot(role: &str,name: &str) -> R<String> {
     let doc=matches!(ext.as_str(),"pdf"|"docx"|"odt"|"pptx"|"txt"|"md"|"json"|"png"|"jpg"|"jpeg"|"webp");
     match role {
         "cover"|"header"|"footer"|"teacher" => if image {Ok(role.into())} else {Err("Selecciona PNG, JPG o WEBP.".into())},
-        "media" => if matches!(ext.as_str(),"mp3"|"mp4"|"m4a"|"wav") {Ok(format!("media:{}",name.to_lowercase()))} else {Err("Selecciona MP3, MP4, M4A o WAV.".into())},
+        "media" => {
+            let id=name.strip_prefix("av-").and_then(|v|v.rsplit_once('.')).map(|(id,_)|id).unwrap_or("");
+            if !id.is_empty()&&id.len()<=60&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')&&matches!(ext.as_str(),"mp3"|"mp4"|"m4a"|"wav")&&Path::new(name).extension().and_then(|x|x.to_str())==Some(ext.as_str()){Ok(format!("media:{}",name.to_lowercase()))}
+            else{Err("Nombre o formato audiovisual no admitido.".into())}
+        },
         "wide"|"guide" => if doc {Ok(role.into())} else {Err("Formato de archivo no admitido.".into())},
         "curriculum"|"program"|"template"|"other" => if doc {Ok(format!("{}:{}",role,name.to_lowercase()))} else {Err("Formato de archivo no admitido.".into())},
         _=>Err("Tipo de activo no admitido.".into())
@@ -154,6 +158,7 @@ fn assets(c: &Connection, module_id: &str)->R<Vec<Asset>> {
 fn add_original(c:&mut Connection,module_id:&str,role:&str,name:&str,data:&[u8])->R<bool>{
     let slot=asset_slot(role,name)?;
     if data.is_empty() || data.len()>MAX_ASSET {return Err("Archivo vacío o superior a 20 MiB.".into());}
+    if role=="media"&&!media_signature(Path::new(name).extension().and_then(|x|x.to_str()).unwrap_or(""),data){return Err("Contenido audiovisual no válido.".into());}
     let hash=format!("{:x}",Sha256::digest(data));
     let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(err)?;
     let old: Option<String>=tx.query_row("SELECT sha256 FROM assets WHERE module_id=?1 AND slot=?2 AND active=1",params![module_id,slot],|r|r.get(0)).optional().map_err(err)?;
@@ -178,6 +183,7 @@ fn list_assets(app:tauri::AppHandle,module_id:String)->R<Vec<Asset>> {
 }
 #[tauri::command]
 async fn import_asset(app:tauri::AppHandle,module_id:String,role:String)->R<Option<bool>>{
+    if role=="media"{return Err("Importa audiovisuales desde la ficha de unidad.".into());}
     let Some(file)=rfd::AsyncFileDialog::new().add_filter("Originales y documentos",&["png","jpg","jpeg","webp","pdf","docx","odt","pptx","txt","md","json"]).pick_file().await else{return Ok(None)};
     let name=file.path().file_name().and_then(|x|x.to_str()).ok_or("Nombre no válido.")?.to_owned();
     asset_slot(&role,&name)?;
