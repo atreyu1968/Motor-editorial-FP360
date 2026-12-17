@@ -47,14 +47,14 @@ export function recordFromReport(report,m,recordId,imported){
  validatePortfolio(d);if(coverage(d).some(c=>!c.covered))fail('Cobertura insuficiente');
  if(!Array.isArray(report.items)||report.items.length!==d.activities.length)fail('Actividades incompatibles');
  const items=d.activities.map((a,i)=>{const v=report.items[i];if(!v||v.id!==a.id||v.ce!==a.ce||v.kind!==a.kind||v.max!==a.points||v.pending!==false)fail('Actividad pendiente o incompatible: '+a.id);num(v.points,0,a.points);
- if(a.kind==='open'){if(!a.rubric.some(l=>l.points===v.points)||typeof v.comment!=='string'||!v.comment.trim())fail('Rúbrica inválida')}else if(v.points!==0&&v.points!==a.points)fail('Puntuación objetiva inválida');
+ if(v.invalidation){if(v.points!==0||v.invalidation.id!==a.id||!['salida de pantalla completa','cambio de pestaña o ventana oculta'].includes(v.invalidation.reason)||typeof v.invalidation.at!=='string'||!Number.isFinite(Date.parse(v.invalidation.at)))fail('Invalidación incompatible');}else if(a.kind==='open'){if(!a.rubric.some(l=>l.points===v.points)||typeof v.comment!=='string'||!v.comment.trim())fail('Rúbrica inválida')}else if(v.points!==0&&v.points!==a.points)fail('Puntuación objetiva inválida');
  return {ce:a.ce,points:v.points,max:a.points}});
  scores=d.outcomes.flatMap(ra=>ra.criteria.map(c=>{const rows=items.filter(a=>a.ce===c.id);return {ra:ra.id,ce:c.id,text:c.text,percent:round(100*rows.reduce((s,a)=>s+a.points,0)/rows.reduce((s,a)=>s+a.max,0))}}));
  }else{
  attempt=report.attempt;scope=report.scope;if(typeof scope!=='string')fail('Ámbito inválido');
  const a=assignExam(d,source,report.student,attempt,scope);
  if(a.version!==report.version||!Array.isArray(report.items)||report.items.length!==a.questions.length)fail('Asignación incompatible');
- const items=a.questions.map((q,i)=>{const v=report.items[i];if(!v||v.id!==q.id||v.ce!==q.ce||!['correct','wrong','blank'].includes(v.result))fail('Pregunta incompatible');const points=v.result==='correct'?1:v.result==='wrong'?-d.policy.penalty:0;if(v.points!==points)fail('Penalización incompatible');return {ce:q.ce,result:v.result}});
+ const items=a.questions.map((q,i)=>{const v=report.items[i];if(!v||v.id!==q.id||v.ce!==q.ce||!['correct','wrong','blank','invalidated'].includes(v.result))fail('Pregunta incompatible');const points=v.result==='correct'?1:v.result==='wrong'?-d.policy.penalty:0;if(v.points!==points)fail('Penalización incompatible');if(v.result==='invalidated'&&(!v.invalidation||v.invalidation.id!==q.id||!['salida de pantalla completa','cambio de pestaña o ventana oculta'].includes(v.invalidation.reason)||typeof v.invalidation.at!=='string'||!Number.isFinite(Date.parse(v.invalidation.at))))fail('Invalidación incompatible');return {ce:q.ce,result:v.result}});
  scores=d.criteria.filter(c=>items.some(i=>i.ce===c.id)).map(c=>{const rows=items.filter(i=>i.ce===c.id);return {ra:c.ra,ce:c.id,text:c.text,percent:round(100*Math.max(0,rows.filter(i=>i.result==='correct').length-rows.filter(i=>i.result==='wrong').length*d.policy.penalty)/rows.length)}});
  }
  if(!Array.isArray(report.criteria)||report.criteria.length!==scores.length)fail('Totales CE incompatibles');
@@ -68,7 +68,7 @@ export function recordFromEvidence(report,m,evidence,recordId,imported){
  const master=m.units.flatMap(u=>((record.kind==='portfolio'?u.portfolioDocs:u.examDocs)||[]).filter(r=>r.id===record.source))[0].doc;
  let recalculated;
  if(record.kind==='portfolio'){
-  const manual=Object.fromEntries(report.items.filter(i=>i.kind==='open').map(i=>[i.id,{points:i.points,comment:i.comment}]));
+  const manual=Object.fromEntries(report.items.filter(i=>i.kind==='open'&&!i.invalidation).map(i=>[i.id,{points:i.points,comment:i.comment}]));
   recalculated=assess(master,record.source,evidence,manual);
  }else recalculated=gradeExam(master,record.source,record.student,record.attempt,record.scope,evidence);
  // Compare every expected field, not just totals; property order is irrelevant.
