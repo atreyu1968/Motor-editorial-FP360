@@ -325,7 +325,7 @@ export async function generateH5pPractice(doc,template,{acknowledge=false}={}){
  const p=v=>'<p>'+esc(v).replace(/\r?\n/g,'<br>')+'</p>';
  const choices=accepted.map(q=>({question:p(q.prompt),answers:[p(q.options[q.correct]),...q.options.filter((_,i)=>i!==q.correct).map(p)]}));
  const manifest={...profile,title:doc.title.slice(0,200)+' · Repaso',language:'es',license:'U'};
- const content={choices,overallFeedback:{overallFeedback:[{from:0,to:100,feedback:'Revisa los contenidos y vuelve a practicar las veces que necesites.'}]},behaviour:{autoContinue:false,enableRetry:true,enableSolutionsButton:true,enableSoundEffects:false}};
+ const content={choices,overallFeedback:{overallFeedback:[{from:0,to:100,feedback:'Revisa los contenidos y vuelve a practicar las veces que necesites.'}]},behaviour:{autoContinue:false,enableRetry:true,enableSolutionsButton:true,soundEffectsEnabled:false}};
  const zip=new JSZip();zip.file('h5p.json',JSON.stringify(manifest,null,2));zip.file('content/content.json',JSON.stringify(content,null,2));
  return {bytes:await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'}),count:accepted.length,excluded,issues};
 }
