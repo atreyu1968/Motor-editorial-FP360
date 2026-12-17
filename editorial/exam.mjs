@@ -57,6 +57,18 @@ export function bankCoverage(d){
 // Deterministic non-cryptographic shuffling. A teacher must retain the immutable bank version.
 function hash(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
 function shuffle(items,seed){const a=[...items];let x=hash(seed)||1;for(let i=a.length-1;i>0;i--){x^=x<<13;x^=x>>>17;x^=x<<5;const j=(x>>>0)%(i+1);[a[i],a[j]]=[a[j],a[i]]}return a}
+export function objectiveVariety(d){
+ validateBank(d);const counts={};for(const q of d.questions){const k=q.kind||'choice';counts[k]=(counts[k]||0)+1;}
+ return {types:Object.keys(counts).length,counts,questions:d.questions.length};
+}
+// Interleave types within each CE before slicing the deterministic attempts.
+// Single-format legacy banks retain the previous ordering and fingerprints.
+function mixedPool(items,seed){
+ const pool=shuffle(items,seed),groups=new Map();
+ for(const q of pool){const k=q.kind||'choice';if(!groups.has(k))groups.set(k,[]);groups.get(k).push(q);}
+ if(groups.size<2)return pool;
+ const result=[];while(result.length<pool.length)for(const g of groups.values())if(g.length)result.push(g.shift());return result;
+}
 export function assignExam(d,bankVersion,student,attempt,scope=''){
  validateBank(d);id(bankVersion);if(typeof student!=='string'||!/^[A-Za-z0-9_-]{1,40}$/.test(student))err('Código de alumno inválido');
  num(attempt,1,d.policy.attempts,true);
@@ -65,7 +77,7 @@ export function assignExam(d,bankVersion,student,attempt,scope=''){
  if(coverage.some(c=>(!scope||c.ce===scope)&&!c.ok))err('Banco insuficiente para las cuotas y los intentos configurados');
  const seed=JSON.stringify([bankVersion,student,scope]),chosen=[];
  for(const c of selected){
-  const pool=shuffle(d.questions.filter(q=>q.ce===c.id),seed+'|'+c.id+(d.policy.noRepeat?'':'|'+attempt));
+  const pool=mixedPool(d.questions.filter(q=>q.ce===c.id),seed+'|'+c.id+(d.policy.noRepeat?'':'|'+attempt));
   const offset=d.policy.noRepeat?(attempt-1)*c.perAttempt:0;
   chosen.push(...pool.slice(offset,offset+c.perAttempt));
  }
