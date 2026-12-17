@@ -67,7 +67,15 @@ export function studentDocument(d,version,learning=null){
 // Shared evidence rules, serialized into student HTML. No answer key.
 export function evidenceRules(){
  function number(v){if(typeof v!=='string'||v.length>40||!/^[-+]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(v.trim()))return null;const n=Number(v.trim().replace(',','.'));return Number.isFinite(n)&&Math.abs(n)<=1e12?n:null}
- function valid(a,v){return v===null||(a.kind==='choice'?Number.isInteger(v)&&v>=0&&v<a.options.length:a.kind==='number'?number(v)!==null:typeof v==='string'&&v.length<=4000&&v.trim().length>0)}
+ function valid(a,v){
+  if(v===null)return true;
+  const index=(x,n)=>Number.isInteger(x)&&x>=0&&x<n;
+  if(a.kind==='choice')return index(v,a.options.length);
+  if(a.kind==='number')return number(v)!==null;
+  if(a.kind==='multi')return Array.isArray(v)&&v.length>=1&&v.length<=a.options.length&&new Set(v).size===v.length&&v.every(x=>index(x,a.options.length));
+  if(a.kind==='order'||a.kind==='matching'){const n=a.kind==='order'?a.options.length:a.right.length;return Array.isArray(v)&&v.length===n&&v.some(x=>x!==null)&&v.every(x=>x===null||index(x,n));}
+  return typeof v==='string'&&v.length<=(a.kind==='short'?250:4000)&&v.trim().length>0;
+ }
  function check(e,d){
   if(!e||Object.keys(e).length!==6||e.schema!=='fp360.portfolio.evidence.v1'||e.version!==d.version||typeof e.student!=='string'||!/^[A-Za-z0-9_-]{1,40}$/.test(e.student)||typeof e.finished!=='boolean'||!Array.isArray(e.answers)||e.answers.length!==d.activities.length||typeof e.updated!=='string'||e.updated.length>35||!Number.isFinite(Date.parse(e.updated)))throw Error('Evidencia incompatible');
   for(let i=0;i<e.answers.length;i++){const a=e.answers[i];if(!a||Object.keys(a).length!==2||a.id!==d.activities[i].id||!valid(d.activities[i],a.value)||(e.finished&&!d.allowBlank&&a.value===null))throw Error('Respuesta inválida o incompleta: '+d.activities[i].id)}
@@ -135,7 +143,7 @@ function runtime(d,R,P){
   $('restore').disabled=!e||closed||e.finished;
   $('progress').textContent=e?e.answers.filter(a=>a.value!==null).length+' / '+d.activities.length+' respuestas · '+(e.finished?'Entrega final':'En elaboración')+(ok?' · Copia verificada':' · Copia pendiente'):'Identifica tu código de entrega.';
   $('learning').querySelectorAll('input,select,button').forEach(x=>{if(locked||closed||e.finished)x.disabled=true;});
-  $('activities').querySelectorAll('input,textarea,button').forEach(x=>x.disabled=locked||closed||e.finished||!learningDone||Object.hasOwn(confirmed,x.closest('[data-activity]')?.dataset.activity));
+  $('activities').querySelectorAll('input,textarea,select,button').forEach(x=>x.disabled=locked||closed||e.finished||!learningDone||Object.hasOwn(confirmed,x.closest('[data-activity]')?.dataset.activity));
  }
  function change(i,v){if(locked||closed||e.finished||!learningDone||Object.hasOwn(confirmed,d.activities[i].id))return;e.answers[i].value=R.valid(d.activities[i],v)?v:null;e.updated=new Date().toISOString();verified='';if(persist())msg('Progreso guardado en este navegador.');refresh()}
  function render(){
@@ -146,7 +154,15 @@ function runtime(d,R,P){
   d.activities.forEach((a,i)=>{
    const card=el('section');card.className='card';card.dataset.activity=a.id;card.append(el('h2','Actividad '+(i+1)+' · '+a.id),el('p',a.ce+' · '+a.difficulty+' · '+a.points+' puntos'),el('p',a.prompt));
    if(a.kind==='choice'){const fs=el('fieldset');fs.append(el('legend','Selecciona una respuesta'));a.options.forEach((v,j)=>{const label=el('label'),x=el('input');x.type='radio';x.name='a'+i;x.checked=e.answers[i].value===j;x.onchange=()=>change(i,j);label.append(x,document.createTextNode(' '+v));fs.append(label)});if(d.allowBlank){const clear=el('button','Dejar en blanco');clear.type='button';clear.onclick=()=>{if(locked||closed||e.finished)return;change(i,null);render()};fs.append(clear)}card.append(fs)}
-   else{const label=el('label',a.kind==='number'?'Respuesta numérica '+a.unit+' (sin separador de miles)':'Respuesta razonada'),x=el(a.kind==='open'?'textarea':'input');if(a.kind==='number'){x.inputMode='decimal';x.maxLength=40}else{x.rows=6;x.maxLength=4000}x.value=e.answers[i].value??'';x.oninput=()=>{const v=x.value;change(i,R.valid(a,v)?v:null);x.setAttribute('aria-invalid',String(v!==''&&!R.valid(a,v)))};label.append(x);card.append(label)}
+   else if(a.kind==='multi'){
+    const fs=el('fieldset');fs.append(el('legend','Selecciona todas las opciones correctas'));const selected=new Set(e.answers[i].value||[]);
+    a.options.forEach((v,j)=>{const label=el('label'),x=el('input');x.type='checkbox';x.checked=selected.has(j);x.onchange=()=>{if(x.checked)selected.add(j);else selected.delete(j);change(i,selected.size?[...selected].sort((a,b)=>a-b):null);};label.append(x,document.createTextNode(' '+v));fs.append(label)});card.append(fs);
+   }else if(a.kind==='order'||a.kind==='matching'){
+    const matching=a.kind==='matching',options=matching?a.right:a.options,labels=matching?a.left:options.map((_,j)=>'Posición '+(j+1)),values=Array.isArray(e.answers[i].value)?[...e.answers[i].value]:labels.map(()=>null);
+    const fs=el('fieldset');fs.append(el('legend',matching?'Relaciona cada elemento con su correspondencia':'Ordena los elementos seleccionando uno en cada posición'));
+    labels.forEach((v,j)=>{const label=el('label',v),x=el('select'),empty=el('option','Sin responder');empty.value='';x.append(empty);options.forEach((o,k)=>{const op=el('option',o);op.value=String(k);x.append(op)});x.value=values[j]??'';x.onchange=()=>{values[j]=x.value===''?null:Number(x.value);change(i,values.some(x=>x!==null)?[...values]:null)};label.append(x);fs.append(label)});card.append(fs);
+   }else{const label=el('label',a.kind==='number'?'Respuesta numérica '+a.unit+' (sin separador de miles)':a.kind==='short'?'Respuesta breve exacta':'Respuesta razonada'),x=el(a.kind==='open'?'textarea':'input');if(a.kind==='number'){x.inputMode='decimal';x.maxLength=40}else if(a.kind==='short')x.maxLength=250;else{x.rows=6;x.maxLength=4000}x.value=e.answers[i].value??'';x.oninput=()=>{const v=x.value;change(i,R.valid(a,v)?v:null);x.setAttribute('aria-invalid',String(v!==''&&!R.valid(a,v)))};label.append(x);card.append(label)}
+   if(d.allowBlank&&a.kind!=='choice'){const clear=el('button','Dejar en blanco');clear.type='button';clear.onclick=()=>{if(locked||closed||e.finished)return;change(i,null);render()};card.append(clear);}
    if(d.lockAnswers){const done=Object.hasOwn(confirmed,a.id),button=el('button',done?'Respuesta confirmada':'Confirmar respuesta definitiva');button.onclick=()=>{if(locked||closed||e.finished||Object.hasOwn(confirmed,a.id)||e.answers[i].value===null){msg('Introduce una respuesta válida.');return;}if(!confirm('¿Confirmar esta respuesta? No podrás modificarla.'))return;confirmed[a.id]=e.answers[i].value;if(!saveLocks()){delete confirmed[a.id];return;}verified='';persist();render();msg('Respuesta registrada. La retroalimentación detallada se entregará tras la corrección.');};card.append(button);}
    root.append(card);
   });refresh();
