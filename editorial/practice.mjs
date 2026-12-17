@@ -299,24 +299,26 @@ export function floatingCalculator(enabled){
 
 // H5P content-only packages deliberately reuse libraries already installed in
 // the teacher's Moodle. No executable files are copied from the supplied model.
-export async function h5pSingleChoiceProfile(template){
+async function h5pProfile(template,allowed){
  const bytes=template instanceof Uint8Array?template:new Uint8Array(template);
  if(bytes.length<4||bytes.length>20*1024*1024||bytes[0]!==80||bytes[1]!==75)throw Error('Selecciona un H5P de referencia exportado de Moodle (máximo 20 MiB).');
  const zip=await JSZip.loadAsync(bytes);
  const f=zip.file('h5p.json');
  if(!f||!Number.isInteger(f._data?.uncompressedSize)||f._data.uncompressedSize>64*1024)throw Error('Manifiesto H5P ausente o demasiado grande.');
  const m=JSON.parse(await f.async('string'));
- if(m.mainLibrary!=='H5P.SingleChoiceSet'||!Array.isArray(m.preloadedDependencies)||m.preloadedDependencies.length<1||m.preloadedDependencies.length>100)throw Error('La referencia debe ser un conjunto de elección única de H5P.');
+ if(!allowed.includes(m.mainLibrary)||!Array.isArray(m.preloadedDependencies)||m.preloadedDependencies.length<1||m.preloadedDependencies.length>100)throw Error('La referencia debe ser un tipo H5P admitido.');
  const seen=new Set(),deps=m.preloadedDependencies.map(d=>{
   const n=String(d.machineName),a=Number(d.majorVersion),b=Number(d.minorVersion),key=n+' '+a+'.'+b;
   if(!/^[A-Za-z][A-Za-z0-9.]{0,80}$/.test(n)||!Number.isInteger(a)||a<0||a>100||!Number.isInteger(b)||b<0||b>100||seen.has(n))throw Error('Dependencias H5P no válidas o repetidas.');
   seen.add(n);return {machineName:n,majorVersion:a,minorVersion:b};
  });
- if(!deps.some(d=>d.machineName==='H5P.SingleChoiceSet'&&d.majorVersion===1&&d.minorVersion===11))throw Error('Esta primera exportación requiere H5P.SingleChoiceSet 1.11 instalado en Moodle.');
- return {mainLibrary:'H5P.SingleChoiceSet',preloadedDependencies:deps,embedTypes:['iframe']};
+ return {mainLibrary:m.mainLibrary,preloadedDependencies:deps,embedTypes:['iframe']};
 }
+export async function h5pSingleChoiceProfile(template){const p=await h5pProfile(template,['H5P.SingleChoiceSet']);if(!p.preloadedDependencies.some(d=>d.machineName==='H5P.SingleChoiceSet'&&d.majorVersion===1&&d.minorVersion===11))throw Error('Se requiere H5P.SingleChoiceSet 1.11.');return p;}
 export async function generateH5pPractice(doc,template,{acknowledge=false}={}){
- validatePractice(doc);const profile=await h5pSingleChoiceProfile(template);
+ validatePractice(doc);const profile=await h5pProfile(template,['H5P.SingleChoiceSet','H5P.QuestionSet']);
+ if(profile.mainLibrary==='H5P.QuestionSet')return generateH5pQuestionSet(doc,profile,acknowledge);
+ if(!profile.preloadedDependencies.some(d=>d.machineName==='H5P.SingleChoiceSet'&&d.majorVersion===1&&d.minorVersion===11))throw Error('Se requiere H5P.SingleChoiceSet 1.11.');
  const accepted=doc.questions.filter(q=>q.kind==='choice'&&q.options.length<=4);
  const excluded=doc.questions.filter(q=>!accepted.includes(q)).map(q=>({id:q.id,kind:q.kind,reason:q.kind==='choice'?'H5P Single Choice Set admite como máximo cuatro opciones.':'Esta modalidad requiere el motor FP360 o un tipo H5P diferente.'}));
  if(!accepted.length)throw Error('No hay preguntas compatibles de elección única con 2–4 opciones.');
@@ -328,4 +330,43 @@ export async function generateH5pPractice(doc,template,{acknowledge=false}={}){
  const content={choices,overallFeedback:{overallFeedback:[{from:0,to:100,feedback:'Revisa los contenidos y vuelve a practicar las veces que necesites.'}]},behaviour:{autoContinue:false,enableRetry:true,enableSolutionsButton:true,soundEffectsEnabled:false}};
  const zip=new JSZip();zip.file('h5p.json',JSON.stringify(manifest,null,2));zip.file('content/content.json',JSON.stringify(content,null,2));
  return {bytes:await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'}),count:accepted.length,excluded,issues};
+}
+
+
+// H5P Question Set 1.21 / MultiChoice 1.16 / Blanks 1.14.
+// Versioned mappings; require a Moodle reference with the matching dependencies.
+// Exact numeric fields only: never silently replace a numeric tolerance with string matching.
+function h5pNumericAlternatives(answer,tolerance){
+ if(tolerance!==0||Math.abs(answer)>1e12||Math.abs(Math.round(answer*100)/100-answer)>1e-10)return null;
+ const n=Object.is(answer,-0)?0:answer,forms=new Set();
+ for(let digits=0;digits<=2;digits++){const v=n.toFixed(digits);if(Number(v)===n){forms.add(v);forms.add(v.replace('.',','));}}
+ return [...forms];
+}
+async function generateH5pQuestionSet(doc,profile,acknowledge){
+ const has=(machineName,minorVersion)=>profile.preloadedDependencies.some(d=>d.machineName===machineName&&d.majorVersion===1&&d.minorVersion===minorVersion);
+ if(!has('H5P.QuestionSet',21))throw Error('Se requiere H5P.QuestionSet 1.21.');
+ const choice=has('H5P.MultiChoice',16),blanks=has('H5P.Blanks',14);
+ if(!choice&&!blanks)throw Error('Incluye una pregunta MultiChoice 1.16 o Blanks 1.14 en el H5P de referencia.');
+ const p=v=>'<p>'+esc(v).replace(/\r?\n/g,'<br>')+'</p>',questions=[],excluded=[];
+ const feedback=v=>({overallFeedback:[{from:0,to:100,feedback:p(v)}]});
+ const makeChoice=(prompt,options,correct,hint,explanation)=>({library:'H5P.MultiChoice 1.16',params:{question:p(prompt),answers:options.map((v,i)=>({text:p(v),correct:i===correct,tipsAndFeedback:{tip:hint?p(hint):'',chosenFeedback:p(i===correct?'Correcto. '+explanation:'Revisa la respuesta.'),notChosenFeedback:''}})),overallFeedback:feedback(explanation),behaviour:{enableRetry:true,enableSolutionsButton:true,enableCheckButton:true,type:'single',singlePoint:true,randomAnswers:true,showScorePoints:false}},metadata:{contentType:'Multiple Choice',license:'U',title:'Elección única'}});
+ const makeNumber=(prompt,alternatives,unit,hint,explanation)=>({library:'H5P.Blanks 1.14',params:{text:p(prompt+' (máximo dos decimales; coma o punto)'+(unit?' · '+unit:'')),questions:['<p>Resultado: *'+alternatives.join('/')+'*</p>'],overallFeedback:feedback((hint?'Pista: '+hint+'\n':'')+explanation),behaviour:{enableRetry:true,allowRetryIfCorrect:true,enableSolutionsButton:true,enableCheckButton:true,caseSensitive:true,acceptSpellingErrors:false},showSolutions:'Mostrar solución',tryAgain:'Reintentar',checkAnswer:'Comprobar'},metadata:{contentType:'Fill in the Blanks',license:'U',title:'Resultado numérico exacto'}});
+ let count=0;const converted=[];
+ for(const q of doc.questions){
+  if(q.kind==='choice'&&choice){questions.push(makeChoice(q.prompt,q.options,q.correct,q.hint,q.feedback));count++;converted.push({id:q.id,parts:1});continue;}
+  if(q.kind==='number'&&blanks){const a=h5pNumericAlternatives(q.answer,q.tolerance);if(a){questions.push(makeNumber(q.prompt,a,q.unit,q.hint,q.feedback));count++;converted.push({id:q.id,parts:1});continue;}}
+  if(q.kind==='simulation'&&q.fields.every(f=>f.kind==='choice'?choice:blanks&&h5pNumericAlternatives(f.answer,f.tolerance))){
+   for(const f of q.fields){const prompt=q.prompt+'\n'+f.label;questions.push(f.kind==='choice'?makeChoice(prompt,f.options,f.correct,q.hint,q.feedback):makeNumber(prompt,h5pNumericAlternatives(f.answer,f.tolerance),f.unit,q.hint,q.feedback));}
+   count++;converted.push({id:q.id,parts:q.fields.length});continue;
+  }
+  excluded.push({id:q.id,kind:q.kind,reason:'Dependencia ausente, tolerancia numérica no nula o modalidad no trasladable sin alterar la corrección. Conserva la actividad en FP360.'});
+ }
+ if(!count)throw Error('No hay actividades compatibles con esta referencia.');
+ if(questions.length>200)throw Error('Más de 200 preguntas H5P tras descomponer simulaciones; divide el maestro o usa HTML.');
+ const issues=['Solo aprendizaje. El estado, los reintentos y la puntuación dependen de H5P.','Las respuestas numéricas son coincidencias textuales de variantes con coma o punto, sin tolerancia; no reproducen toda la validación numérica FP360.','Los simuladores compatibles se descomponen en campos independientes: no son simuladores completos ni evaluación conjunta.','El paquete contiene contenido, no bibliotecas ejecutables; requiere las dependencias instaladas.'];
+ if(!acknowledge)throw Error('Confirma las limitaciones H5P y las '+excluded.length+' actividades excluidas.');
+ const manifest={...profile,title:doc.title.slice(0,200)+' · Cuestionario formativo',language:'es',license:'U'};
+ const content={introPage:{showIntroPage:true,title:esc(doc.title),introduction:p(doc.intro),startButtonText:'Comenzar'},progressType:'textual',passPercentage:0,questions,texts:{prevButton:'Anterior',nextButton:'Siguiente',finishButton:'Finalizar',textualProgress:'Pregunta @current de @total'},disableBackwardsNavigation:false,randomQuestions:false,endGame:{showResultPage:true,showSolutionButton:true,showRetryButton:true,message:'Resultados',solutionButtonText:'Mostrar soluciones',retryButtonText:'Reintentar',showAnimations:false},override:{checkButton:true}};
+ const zip=new JSZip();zip.file('h5p.json',JSON.stringify(manifest,null,2));zip.file('content/content.json',JSON.stringify(content,null,2));
+ return {bytes:await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'}),count,converted,questionCount:questions.length,excluded,issues};
 }
