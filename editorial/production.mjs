@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import {normalizeVisualVariants,variantInventoryIssues,effectiveLearningProfile} from './visual.mjs';
 import {validatePractice} from './practice.mjs';
-import {validatePortfolio,coverage} from './portfolio.mjs';
+import {validatePortfolio,coverage,studentDocument} from './portfolio.mjs';
 import {validateBank,bankCoverage,assignExam,buildExamHtml} from './exam.mjs';
 import {validatePlanForModule} from './gradebook.mjs';
 import {normalizeCurriculum,confirmedCurriculum,generationContext,batchProgress,generationSpec,verifyGeneration,createBatch,batchRequest,acceptBatch,finishBatch} from './visual.mjs';
@@ -61,7 +61,7 @@ function validateSelected(d,r,m,u,validateEditorial){
   if(r.doc.criteria.some(c=>!used.has(c.id)))throw Error('CE declarado sin sección vinculada.');
  }
  if(d.source==='practice'){
-  validatePractice(r.doc);if(!r.doc.criteria.length||r.doc.criteria.some(c=>!String(u.ce||'').includes(c.text)||!r.doc.questions.some(q=>q.criteria.includes(c.id))))throw Error('CE sin respaldo literal o sin actividad.');
+  validatePractice(r.doc);if(u.learningCount!=null&&d.id==='practice'&&r.doc.questions.length!==Number(u.learningCount))throw Error('Cantidad formativa distinta de la configurada.');if(!r.doc.criteria.length||r.doc.criteria.some(c=>!String(u.ce||'').includes(c.text)||!r.doc.questions.some(q=>q.criteria.includes(c.id))))throw Error('CE sin respaldo literal o sin actividad.');
  }
  if(d.source==='portfolio'){
   validatePortfolio(r.doc);if(coverage(r.doc).some(c=>!c.covered||!String(u.ce||'').includes(c.text))||r.doc.outcomes.some(ra=>!String(u.ra||'').includes(ra.text)))throw Error('Cobertura o referencia RA/CE insuficiente.');
@@ -137,7 +137,7 @@ export function notebookResourceHtml(resources){
 export async function inspectProduction(m,u,validateEditorial){
  const p=normalizeProduction(u.production),selected=definitions.filter(d=>(u.selected||[]).includes(d.resource));
  const rules=normalizeAuditRules(u.auditRules);
- const context=[pick(m,moduleFields),pick(u,unitFields)];if(m.visualProfile)context.push({visualProfile:m.visualProfile});if(m.learningProfile||u.learningProfile)context.push({learningProfile:effectiveLearningProfile(m,u)});if(Object.keys(u.visualVariants||{}).length)context.push({visualVariants:normalizeVisualVariants(u.visualVariants)});if(u.curriculum||rules.length)context.push({curriculum:u.curriculum??null,auditRules:rules});
+ const context=[pick(m,moduleFields),pick(u,unitFields)];if(m.visualProfile)context.push({visualProfile:m.visualProfile});if(m.learningProfile||u.learningProfile)context.push({learningProfile:effectiveLearningProfile(m,u)});if(Object.keys(u.visualVariants||{}).length)context.push({visualVariants:normalizeVisualVariants(u.visualVariants)});if(u.learningCount!=null)context.push({learningCount:Number(u.learningCount)});if(u.curriculum||rules.length)context.push({curriculum:u.curriculum??null,auditRules:rules});
  const base=await hash(context);
  const contextReady=!!String(m.module||'').trim()&&!!String(u.unit||'').trim()&&!!String(m.sources||'').trim()&&!!String(u.ra||'').trim()&&!!String(u.ce||'').trim()&&!!String(u.contents||'').trim();
  const contextApproved=contextReady&&p.contextReview===base;
@@ -148,14 +148,22 @@ export async function inspectProduction(m,u,validateEditorial){
   const compatible=options.filter(r=>{try{validateSelected(d,r,m,u,validateEditorial);return true}catch{return false}}).map(r=>r.id);
   let record=null,error='';
   try{record=validateSelected(d,chosen,m,u,validateEditorial)}catch(e){error=e.message||String(e)}
-  const deps=[...new Set(['unit_plan',...d.deps])].filter(k=>k!==d.id&&selected.some(s=>s.id===k));
+  const dual=d.id==='portfolio'&&u.learningCount!=null;
+  const deps=[...new Set(['unit_plan',...d.deps,...(dual?['practice']:[])])].filter(k=>k!==d.id&&selected.some(s=>s.id===k));
+  let learning=null,learningError='';
+  if(dual){
+   const practice=tasks.find(t=>t.id==='practice');
+   if(!practice)learningError='Selecciona la práctica HTML formativa para el portafolio.';
+   else if(!practice.record)learningError='Selecciona la versión formativa.';
+   else if(record){try{studentDocument(record.doc,record.id,practice.record.doc);learning=practice.record.doc;}catch(e){learningError=e.message||String(e);}}
+  }
   // Dependencies are earlier in the declared sequence.
   const upstream=deps.map(k=>tasks.find(t=>t.id===k));
-  const ready=contextApproved&&identityReady&&!error&&upstream.every(t=>t?.approved);
+  const ready=contextApproved&&identityReady&&!error&&!learningError&&upstream.every(t=>t?.approved);
   const stamp=record?await hash([base,d.id,record.id,record.doc,upstream.map(t=>t?.stamp||null)]):'';
   const approved=ready&&!!stamp&&p.reviews[d.id]===stamp;
   const status=approved?'revisado':!record?'pendiente':!ready?'bloqueado':p.reviews[d.id]?'desactualizado':'por revisar';
-  tasks.push({...d,options:options.map(r=>({id:r.id,title:r.doc.title,created:r.created})),compatible,record,stamp,approved,ready,status,error,deps});
+  tasks.push({...d,options:options.map(r=>({id:r.id,title:r.doc.title,created:r.created})),compatible,record,stamp,approved,ready,status,error:error||learningError,deps,...(learning?{learning}:{}),...(dual?{dual:true}: {})});
  }
  const result={base,contextReady,contextApproved,identityReady,tasks,complete:selected.length>0&&contextApproved&&identityReady&&tasks.every(t=>t.approved)};
  result.notebookResources=await inspectNotebookResources(u,result,m.mediaInventory);result.audit=auditCoherence(result,m,u,rules);return result;
@@ -216,7 +224,7 @@ export async function renderProductionTask(t,aud,config,images,motors,{draft=fal
     if(aud==='profesorado')return [file('maestro_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))];
     const scorm=t.id==='scorm';return [file(scorm?'SCORM.zip':'practica.html',(await motors.FP360PRACTICE.generatePractice(d,id,images,{scorm,draft})).bytes)];
    }
-   if(t.source==='portfolio')return aud==='profesorado'?[file('maestro_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))]:[file('portafolio.html',motors.FP360PORTFOLIO.buildPortfolioHtml(d,id,images,draft))];
+   if(t.source==='portfolio')return aud==='profesorado'?[file('maestro_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))]:[file('portafolio.html',motors.FP360PORTFOLIO.buildPortfolioHtml(d,id,images,draft,t.learning||null))];
    if(t.source==='exam')return [file('banco_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))];
    if(t.source==='grade')return [file('reglas_RESERVADO.json',JSON.stringify({schema:'fp360.production.grade-rules.v1',...d},null,2))];
    throw Error('Material no admitido.');
@@ -278,6 +286,7 @@ function visibleTexts(t){
 export function auditCoherence(report,m,u,rules=normalizeAuditRules(u.auditRules)){
  const findings=[],checks=[],push=(severity,code,task,detail)=>findings.push({severity,code,task,detail});
  for(const issue of variantInventoryIssues(u.visualVariants,m.assetInventory))push('error','visual-variant-stale',null,issue);
+ if(u.learningCount!=null&&report.tasks.some(t=>t.id==='portfolio')){if(!Number.isInteger(Number(u.learningCount))||Number(u.learningCount)<1||Number(u.learningCount)>30)push('error','learning-count','portfolio','Cantidad de aprendizaje: 1–30.');if(!report.tasks.some(t=>t.id==='practice'))push('error','learning-missing','portfolio','Selecciona la práctica HTML formativa.');const p=report.tasks.find(t=>t.id==='portfolio');if(p.record&&report.tasks.find(t=>t.id==='practice')?.record&&!p.learning)push('error','learning-mismatch','portfolio',p.error||'Fases incompatibles.');}
  let expected=null;
  if(u.curriculum){try{expected=confirmedCurriculum(m,u);checks.push('Ficha curricular estructurada vigente.')}catch(e){push('error','curriculum-stale',null,'Ficha curricular desactualizada: vuelve a confirmarla.');}}
  else push('warning','curriculum-legacy',null,'Sin ficha estructurada; solo se comprueban referencias literales del contexto anterior.');
@@ -537,7 +546,7 @@ export function automaticSettings(u,task,settings){
  const count=(value,max,label)=>{const n=Number(value);if(!Number.isInteger(n)||n<1||n>max)throw Error('Cantidad no válida de '+label+' en '+u.unit);return n};
  if(task.source==='portfolio')return {count:count(u.activityCount,200,'actividades'),minimum:settings.minimum};
  if(task.source==='exam')return {count:count(u.questionCount,1500,'preguntas'),quota:settings.quota,attempts:settings.attempts,minutes:settings.minutes,penalty:settings.penalty,passPercent:settings.passPercent,noRepeat:settings.noRepeat};
- if(task.source==='practice')return {count:Math.min(count(u.activityCount,200,'actividades'),30)};
+ if(task.source==='practice')return {count:u.learningCount!=null?count(u.learningCount,30,'actividades formativas'):Math.min(count(u.activityCount,200,'actividades'),30)};
  return {};
 }
 export async function preflightAutomatic(m,validateEditorial,settings){
