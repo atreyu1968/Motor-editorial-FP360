@@ -516,7 +516,7 @@ function exStatus(s,bad=false){$('exStatus').textContent=s;$('exStatus').classLi
 function exMatches(d){return d.module.trim()===String(M().module).trim()&&d.unit.trim()===String(U().unit).trim()&&!!String(M().module).trim()&&!!String(U().unit).trim()}
 function exClear(){exReport=null;$('exReport').textContent='';$('exReportSave').disabled=true}
 function exRecord(){const r=U().examDocs.find(x=>x.id===$('exHistory').value);if(!r)throw Error('Selecciona un banco guardado');return r}
-function exSelect(){const s=$('exScope');s.replaceChildren();opt(s,'','Prueba completa');const r=U().examDocs.find(x=>x.id===$('exHistory').value);if(r){for(const c of r.doc.criteria)opt(s,c.id,'Recuperación '+c.id);$('exAttempt').max=r.doc.policy.attempts}
+function exSelect(){moodleReport=null;$('exMoodleReport').disabled=true;const s=$('exScope');s.replaceChildren();opt(s,'','Prueba completa');const r=U().examDocs.find(x=>x.id===$('exHistory').value);if(r){for(const c of r.doc.criteria)opt(s,c.id,'Recuperación '+c.id);$('exAttempt').max=r.doc.policy.attempts}
  for(const k of ['exLoad','exDelete','exMaster','exGenerate','exGrade','exMoodle'])$(k).disabled=!r||exBusy}
 function exRefresh(id){moodleReport=null;$('exMoodleReport').disabled=true;const s=$('exHistory');s.replaceChildren();opt(s,'','Selecciona un banco');for(const r of [...U().examDocs].reverse())opt(s,r.id,r.doc.title+' · '+r.created.slice(0,19));if(id)s.value=id;exSelect()}
 function fillExam(){$('exInput').value=exDrafts.get(edKey())||'';$('exCoverage').textContent='';$('exStudent').value='';$('exAttempt').value=1;$('exEvidence').value='';exClear();exRefresh();exStatus('Incorpora o selecciona un banco.')}
