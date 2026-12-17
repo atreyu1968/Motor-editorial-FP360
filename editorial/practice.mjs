@@ -28,7 +28,11 @@ export function validatePractice(d){
   }else if(k==='simulation'){
    if(!Array.isArray(q.fields)||q.fields.length<2||q.fields.length>12)fail('fields','de 2 a 12 campos');
    const labels=new Set();
-   for(const f of q.fields){obj(f,'campo',['label','answer','tolerance','unit']);str(f.label,'label',250);str(f.unit,'unit',80,true);if(labels.has(f.label.trim().toLowerCase()))fail('fields','etiquetas repetidas');labels.add(f.label.trim().toLowerCase());if(typeof f.answer!=='number'||!Number.isFinite(f.answer)||Math.abs(f.answer)>1e12||typeof f.tolerance!=='number'||!Number.isFinite(f.tolerance)||f.tolerance<0||f.tolerance>1e12)fail('fields','valor o tolerancia no válidos');}
+   for(const f of q.fields){
+    if(f.kind==='choice'){obj(f,'campo',['kind','label','options','correct']);if(!Array.isArray(f.options)||f.options.length<2||f.options.length>6)fail('fields','opciones insuficientes');f.options.forEach(o=>str(o,'opción',1000));if(new Set(f.options.map(o=>o.trim().toLowerCase())).size!==f.options.length||!Number.isInteger(f.correct)||f.correct<0||f.correct>=f.options.length)fail('fields','opciones o respuesta inválidas');}
+    else{obj(f,'campo',['label','answer','tolerance','unit']);str(f.unit,'unit',80,true);if(typeof f.answer!=='number'||!Number.isFinite(f.answer)||Math.abs(f.answer)>1e12||typeof f.tolerance!=='number'||!Number.isFinite(f.tolerance)||f.tolerance<0||f.tolerance>1e12)fail('fields','valor o tolerancia no válidos');}
+    str(f.label,'label',250);if(labels.has(f.label.trim().toLowerCase()))fail('fields','etiquetas repetidas');labels.add(f.label.trim().toLowerCase());
+   }
   }else{
    if(typeof q.answer!=='number'||!Number.isFinite(q.answer)||Math.abs(q.answer)>1e12||typeof q.tolerance!=='number'||!Number.isFinite(q.tolerance)||q.tolerance<0||q.tolerance>1e12)fail('answer/tolerance','valores numéricos no válidos');
    str(q.unit,'unidad de medida',80,true);
@@ -48,11 +52,11 @@ export function rules(){
   if(typeof s!=='string'||s.length>40||!/^[-+]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(s.trim()))return null;
   const v=Number(s.trim().replace(',','.'));return Number.isFinite(v)&&Math.abs(v)<=1e12?v:null;
  }
- function valid(q,v){return v===null||(q.kind==='choice'?Number.isInteger(v)&&v>=0&&v<q.options.length:q.kind==='simulation'?Array.isArray(v)&&v.length===q.fields.length&&v.every(x=>x===null||number(x)!==null):typeof v==='string'&&number(v)!==null)}
+ function valid(q,v){return v===null||(q.kind==='choice'?Number.isInteger(v)&&v>=0&&v<q.options.length:q.kind==='simulation'?Array.isArray(v)&&v.length===q.fields.length&&v.every((x,j)=>x===null||(q.fields[j].kind==='choice'?Number.isInteger(x)&&x>=0&&x<q.fields[j].options.length:number(x)!==null)):typeof v==='string'&&number(v)!==null)}
  function score(questions,answers){
   let correct=0,answered=0;const items=[];
   for(let i=0;i<questions.length;i++){
-   const q=questions[i],v=answers[i],done=v!==null&&valid(q,v)&&(q.kind!=='simulation'||v.every(x=>x!==null)),within=(value,f)=>Math.abs(number(value)-f.answer)<=f.tolerance+Number.EPSILON*Math.max(1,Math.abs(f.answer))*4,ok=done&&(q.kind==='choice'?v===q.correct:q.kind==='simulation'?q.fields.every((f,j)=>within(v[j],f)):within(v,q));
+   const q=questions[i],v=answers[i],done=v!==null&&valid(q,v)&&(q.kind!=='simulation'||v.every(x=>x!==null)),within=(value,f)=>Math.abs(number(value)-f.answer)<=f.tolerance+Number.EPSILON*Math.max(1,Math.abs(f.answer))*4,ok=done&&(q.kind==='choice'?v===q.correct:q.kind==='simulation'?q.fields.every((f,j)=>f.kind==='choice'?v[j]===f.correct:within(v[j],f)):within(v,q));
    if(done)answered++;if(ok)correct++;items.push({done,ok});
   }
   return {correct,answered,total:questions.length,percent:Math.round(10000*correct/questions.length)/100,items};
@@ -129,7 +133,7 @@ function learnerRuntime(doc,pid,scorm,R){
   $('restore').disabled=closed||state.done||scorm;
   $('complete').disabled=blocked||closed||state.done||score.answered!==score.total||verified!==canonical();
   $('verifyStatus').textContent=verified===canonical()?'Copia actual verificada.':'Copia pendiente o desactualizada.';
-  $('questions').querySelectorAll('input,button').forEach(e=>e.disabled=blocked||closed||state.done);
+  $('questions').querySelectorAll('input,select,button').forEach(e=>e.disabled=blocked||closed||state.done);
  }
  function change(i,v){
   if(blocked||closed||state.done)return;
@@ -149,7 +153,7 @@ function learnerRuntime(doc,pid,scorm,R){
    }else if(q.kind==='simulation'){
     const values=Array.isArray(state.a[i])?[...state.a[i]]:q.fields.map(()=>null);
     const fs=el('fieldset');fs.append(el('legend','Simulador de documento o procedimiento'));
-    q.fields.forEach((f,j)=>{const label=el('label',f.label+(f.unit?' ('+f.unit+')':'')),input=el('input');input.type='text';input.inputMode='decimal';input.maxLength=40;input.value=values[j]??'';input.oninput=()=>{values[j]=R.number(input.value)===null?null:input.value;change(i,[...values]);};label.append(input);fs.append(label);});card.append(fs);
+    q.fields.forEach((f,j)=>{const label=el('label',f.label+(f.unit?' ('+f.unit+')':'')),input=el(f.kind==='choice'?'select':'input');if(f.kind==='choice'){const empty=el('option','Selecciona…');empty.value='';input.append(empty);f.options.forEach((o,k)=>{const opt=el('option',o);opt.value=String(k);input.append(opt);});input.value=values[j]??'';input.onchange=()=>{values[j]=input.value===''?null:Number(input.value);change(i,[...values]);};}else{input.type='text';input.inputMode='decimal';input.maxLength=40;input.value=values[j]??'';input.oninput=()=>{values[j]=R.number(input.value)===null?null:input.value;change(i,[...values]);};}label.append(input);fs.append(label);});card.append(fs);
    }else{
     const label=el('label','Respuesta numérica'+(q.unit?' ('+q.unit+')':'')+'. Sin separadores de miles. '),input=el('input');input.type='text';input.inputMode='decimal';input.maxLength=40;input.value=state.a[i]??'';
     input.addEventListener('input',()=>{const v=input.value;change(i,R.number(v)!==null?v:null);input.setAttribute('aria-invalid',String(v!==''&&R.number(v)===null))});label.append(input);card.append(label);
