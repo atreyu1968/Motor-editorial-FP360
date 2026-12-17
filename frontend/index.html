@@ -518,7 +518,7 @@ $('exHistory').onchange=()=>{exClear();$('exEvidence').value='';exSelect()};
 for(const k of ['exStudent','exAttempt','exScope','exEvidence'])$(k).onchange=exClear;
 $('exPrompt').onclick=async()=>{try{const m=M(),u=U();if(!String(m.module).trim()||!String(u.unit).trim())throw Error('Configura módulo y unidad');
  const example={schema:'fp360.exam.bank.v1',module:String(m.module).trim(),unit:String(u.unit).trim(),title:'Prueba objetiva',policy:{attempts:3,minutes:60,penalty:0,passPercent:70,noRepeat:true},criteria:[{ra:'RA1',id:'RA1.a',text:'Texto literal oficial',perAttempt:1}],questions:[{id:'q1',ce:'RA1.a',prompt:'Pregunta',options:['A','B','C','D'],correct:0}]};
- const p=adapt('Genera exclusivamente JSON maestro reservado fp360.exam.bank.v1. Antes de producirlo confirma con el docente los RA/CE oficiales, número de preguntas del banco y por intento, número de intentos, tiempo, penalización, umbral y si se prohíbe repetir preguntas. No adoptes automáticamente los valores del ejemplo. Objetivo de banco orientativo '+n(u.questionCount,90,1,1500)+'; máximo 1500 preguntas y 2 MiB. Si noRepeat, cada CE debe disponer de perAttempt × attempts preguntas distintas. Hasta 200 preguntas por intento. Un CE por pregunta, enunciados diferentes y distractores plausibles. Índice correcto desde cero. No inventes currículo ni introduzcas datos personales, código o soluciones en los enunciados. Si faltan decisiones, solicita confirmación. Ejemplo estructural:\n'+JSON.stringify(example,null,2)+'\n\n'+context());if(!await clipboard(p))throw Error('No se pudo copiar');exStatus('Prompt copiado. Pégalo en '+provider()+'.')}catch(e){exStatus(String(e),true)}};
+ const p=adapt('Genera exclusivamente JSON maestro reservado fp360.exam.bank.v1. Antes de producirlo confirma con el docente los RA/CE oficiales, número de preguntas del banco y por intento, número de intentos, tiempo, penalización, umbral y si se prohíbe repetir preguntas. No adoptes automáticamente los valores del ejemplo. Objetivo de banco orientativo '+n(u.questionCount,90,1,1500)+'; máximo 1500 preguntas y 2 MiB. Si noRepeat, cada CE debe disponer de perAttempt × attempts preguntas distintas. Hasta 200 preguntas por intento. Un CE por pregunta, enunciados diferentes y distractores plausibles. '+window.FP360VISUAL.objectiveExamInstructions()+' No inventes currículo ni introduzcas datos personales, código o soluciones en los enunciados. Si faltan decisiones, solicita confirmación. Ejemplo estructural:\n'+JSON.stringify(example,null,2)+'\n\n'+context());if(!await clipboard(p))throw Error('No se pudo copiar');exStatus('Prompt copiado. Pégalo en '+provider()+'.')}catch(e){exStatus(String(e),true)}};
 $('exImport').onclick=()=>$('exFile').click();
 $('exFile').onchange=async()=>{const f=$('exFile').files[0],key=edKey();$('exFile').value='';if(!f)return;try{if(f.size>4*1024*1024)throw Error('Archivo demasiado grande');const raw=JSON.parse((await f.text()).trim().replace(/^\x60\x60\x60(?:json)?[ \t]*\r?\n/i,'').replace(/\r?\n\x60\x60\x60$/,''));if(key!==edKey())throw Error('Unidad modificada');if($('exInput').value&&!confirm('¿Sustituir borrador?'))return;
  const d=raw&&raw.doc&&raw.version?ex().validateBank(raw.doc):ex().validateBank(raw);exSet(JSON.stringify(d,null,2));exValidate();
@@ -1101,26 +1101,31 @@ function visualOpen(id,starterDoc=null){
   const nextId=()=>{let i=1;while(items.some(a=>a.id===(pfMode?'a':'q')+i))i++;return (pfMode?'a':'q')+i};
   const itemId=field(fields,'Identificador',old?.id??nextId()),ce=field(fields,'Criterio',old?.ce??criteria[0].id,'text',criteria.map(c=>[c.id,c.id+' · '+c.text]));
   const prompt=field(fields,'Enunciado',old?.prompt??'','textarea',null,true);
-  const type=pfMode?field(fields,'Tipo',old?.kind??'choice','text',[['choice','Elección única'],['number','Numérico'],['open','Respuesta abierta']]):null;
+  const type=field(fields,'Tipo',old?.kind??'choice','text',pfMode?[['choice','Elección única'],['number','Numérico'],['open','Respuesta abierta']]:Object.entries(ex().objectiveKinds));
   if(type)type.disabled=!fresh;
   const difficulty=pfMode?field(fields,'Dificultad',old?.difficulty??'basic','text',[['basic','Básica'],['intermediate','Intermedia'],['advanced','Avanzada']]):null;
   const points=pfMode?field(fields,'Puntos',old?.points??1,'number'):null;
   const specific=makeEl('div');editor.append(specific);let read;
   const drawSpecific=()=>{
    specific.replaceChildren();const kind=type?.value??'choice';
-   if(kind==='choice'){
+   if(kind==='choice'||kind==='boolean'){
     const rows=[],list=makeEl('div');specific.append(makeEl('p','muted','Opciones y respuesta correcta: marca exactamente una.'),list);
     const add=(value='',correct=false)=>{
      const row=makeEl('div','visual-option'),input=makeEl('textarea');input.rows=2;input.value=value;input.setAttribute('aria-label','Opción de respuesta');
      const radio=makeEl('input');radio.type='radio';radio.name='visual-correct-'+id;radio.checked=correct;radio.setAttribute('aria-label','Marcar opción correcta');
      const controls=makeEl('div');controls.append(radio,button('Quitar',()=>{if(rows.length<=2)throw Error('Mínimo dos opciones');rows.splice(rows.findIndex(r=>r.row===row),1);row.remove()}));row.append(input,controls);list.append(row);rows.push({row,input,radio});
     };
-    (old?.options??['','','','']).forEach((v,i)=>add(v,i===(old?.correct??0)));
-    specific.append(button('Añadir opción',()=>{if(rows.length>=6)throw Error('Máximo seis opciones');add()}));
+    (old?.options??(kind==='boolean'?['Verdadero','Falso']:['','','',''])).forEach((v,i)=>add(v,i===(old?.correct??0)));
+    if(kind!=='boolean')specific.append(button('Añadir opción',()=>{if(rows.length>=6)throw Error('Máximo seis opciones');add()}));
     read=()=>({options:rows.map(r=>r.input.value),correct:rows.findIndex(r=>r.radio.checked)});
    }else if(kind==='number'){
     const g=group();specific.append(g);const answer=field(g,'Respuesta numérica',old?.answer??0,'number'),tol=field(g,'Tolerancia',old?.tolerance??0,'number'),unit=field(g,'Unidad de medida',old?.unit??'');
     read=()=>({answer:n(answer),tolerance:n(tol),unit:unit.value});
+   }else if(!pfMode){
+    const lines=e=>e.value.split('\n').map(x=>x.trim()).filter(Boolean),indices=e=>{if(!/^\s*\d+(?:\s*[,;]\s*\d+)*\s*$/.test(e.value))throw Error('Introduce posiciones enteras separadas por coma, empezando en 1.');return e.value.split(/[,;]/).map(v=>Number(v.trim())-1);};
+    if(kind==='short'){const accepted=field(specific,'Respuestas exactas aceptadas (una por línea)',(old?.accepted||['']).join('\n'),'textarea',null,true);read=()=>({accepted:lines(accepted)});}
+    else if(kind==='matching'){const left=field(specific,'Elementos de la izquierda (uno por línea)',(old?.left||['','']).join('\n'),'textarea',null,true),right=field(specific,'Correspondencias de la derecha (una por línea)',(old?.right||['','']).join('\n'),'textarea',null,true),correct=field(specific,'Posición correcta de la derecha por cada elemento izquierdo (1, 2, …)',(old?.correct||[]).map(x=>x+1).join(', '));read=()=>({left:lines(left),right:lines(right),correct:indices(correct)});}
+    else{const options=field(specific,'Opciones o pasos (uno por línea)',(old?.options||['','','']).join('\n'),'textarea',null,true),correct=field(specific,kind==='order'?'Orden correcto de posiciones (por ejemplo 3, 1, 2)':'Posiciones de todas las opciones correctas (por ejemplo 1, 3)',(old?.correct||[]).map(x=>x+1).join(', '));read=()=>({options:lines(options),correct:indices(correct)});}
    }else{
     const solution=field(specific,'Solución reservada',old?.solution??'','textarea',null,true),rows=[],list=makeEl('div');specific.append(list);
     const add=(p='',description='')=>{const row=group(),score=field(row,'Puntos del nivel',p,'number'),desc=field(row,'Descriptor de rúbrica',description,'textarea',null,true);row.append(button('Quitar nivel',()=>{if(rows.length<=2)throw Error('Mínimo dos niveles');rows.splice(rows.findIndex(r=>r.row===row),1);row.remove()}));list.append(row);rows.push({row,score,desc})};
@@ -1132,7 +1137,7 @@ function visualOpen(id,starterDoc=null){
   if(type)type.onchange=drawSpecific;drawSpecific();
   editor.append(button('Aplicar elemento al borrador',()=>{
    const base={id:itemId.value,ce:ce.value,prompt:prompt.value};
-   const item=pfMode?{...base,kind:type.value,difficulty:difficulty.value,points:n(points),...read()}: {...base,...read()};
+   const item=pfMode?{...base,kind:type.value,difficulty:difficulty.value,points:n(points),...read()}: {...base,...(type.value==='choice'&&!old?.kind?{}:{kind:type.value}),...read()};
    commit(starterDoc?motor.firstItem(doc,item):motor.editItem(doc,old?.id??null,item));
   }));
   if(old)editor.append(button('Eliminar elemento del borrador',()=>{if(confirm('¿Eliminar este elemento del borrador?'))commit(motor.editItem(doc,old.id,null))}));
