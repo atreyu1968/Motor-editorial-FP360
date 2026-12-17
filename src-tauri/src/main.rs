@@ -398,13 +398,15 @@ async fn export_infographics(payload:String,draft:bool)->R<bool>{
     Ok(true)
 }
 #[tauri::command]
-async fn export_practice(payload:String,scorm:bool,draft:bool)->R<bool>{
+async fn export_practice(payload:String,scorm:bool,draft:bool,h5p:Option<bool>)->R<bool>{
+    let h5p=h5p.unwrap_or(false);if h5p&&scorm{return Err("Selecciona un único formato.".into());}
     use base64::{Engine as _,engine::general_purpose::STANDARD};
     if payload.len()>64*1024*1024{return Err("Archivo demasiado grande.".into());}
     let bytes=STANDARD.decode(payload).map_err(err)?;
-    if bytes.len()>48*1024*1024||!(if scorm{bytes.starts_with(b"PK\x03\x04")}else{bytes.starts_with(b"<!doctype html>")}){return Err("Archivo no válido o demasiado grande.".into());}
-    let name=format!("FP360_practica_{}.{}",if draft{"borrador"}else{"revision"},if scorm{"zip"}else{"html"});
-    let Some(file)=rfd::AsyncFileDialog::new().set_file_name(&name).add_filter(if scorm{"SCORM 1.2"}else{"HTML"},&[if scorm{"zip"}else{"html"}]).save_file().await else{return Ok(false)};
+    if bytes.len()>48*1024*1024||!(if scorm||h5p{bytes.starts_with(b"PK\x03\x04")}else{bytes.starts_with(b"<!doctype html>")}){return Err("Archivo no válido o demasiado grande.".into());}
+    let ext=if h5p{"h5p"}else if scorm{"zip"}else{"html"};
+    let name=format!("FP360_practica_{}.{}",if draft{"borrador"}else{"revision"},ext);
+    let Some(file)=rfd::AsyncFileDialog::new().set_file_name(&name).add_filter(if h5p{"H5P"}else if scorm{"SCORM 1.2"}else{"HTML"},&[ext]).save_file().await else{return Ok(false)};
     let path=file.path();if path.exists(){return Err("Elige otro nombre: no se sobrescriben documentos.".into());}
     let mut tmp=tempfile::NamedTempFile::new_in(path.parent().ok_or("Carpeta no válida.")?).map_err(err)?;
     std::io::Write::write_all(&mut tmp,&bytes).map_err(err)?;
