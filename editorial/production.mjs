@@ -113,7 +113,7 @@ export async function notebookPrompt(m,u,report,kind,focus=''){
  return {...snap,sources,prompt,mode:f.mode};
 }
 export function normalizeMediaAsset(a){
- if(!a||typeof a.name!=='string'||!/^av-[a-zA-Z0-9_-]{1,60}\.(mp3|mp4|m4a|wav)$/.test(a.name)||typeof a.sha256!=='string'||! /^[a-f0-9]{64}$/.test(a.sha256)||!Number.isInteger(a.size)||a.size<1||a.size>20*1024*1024)throw Error('Original audiovisual inválido.');
+ if(!a||typeof a.name!=='string'||!/^av-[a-zA-Z0-9_-]{1,60}\.(mp3|mp4|m4a|wav)$/.test(a.name)||typeof a.sha256!=='string'||! /^[a-f0-9]{64}$/.test(a.sha256)||!Number.isInteger(a.size)||a.size<1||a.size>256*1024*1024)throw Error('Original audiovisual inválido.');
  return {name:a.name,sha256:a.sha256,size:a.size};
 }
 export function normalizeMediaInventory(raw){
