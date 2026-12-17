@@ -1,7 +1,7 @@
 name: Validación de cambios editoriales
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feature/auditoria-iterativa-programacion]
 permissions:
   contents: read
 jobs:
