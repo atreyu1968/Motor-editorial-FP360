@@ -56,5 +56,5 @@ test('Siete modalidades objetivas, aleatorización, penalización y ausencia de 
  const twice={...mixed,policy:{...mixed.policy,attempts:2,noRepeat:true},criteria:[{...mixed.criteria[0],perAttempt:3}]};
  const first=assignExam(twice,'mixed2','A01',1),second=assignExam(twice,'mixed2','A01',2);
  assert.equal(new Set([...first.questions,...second.questions].map(q=>q.id)).size,6);
- assert.equal(new Set(first.questions.map(q=>q.kind)).size,3);
+ assert.equal(new Set(first.questions.map(q=>questions.find(x=>x.id===q.id).kind)).size,3);
 });
