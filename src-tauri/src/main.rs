@@ -99,7 +99,7 @@ const MAX_ASSET: usize = 20 * 1024 * 1024;
 const MAX_MEDIA: usize = 256 * 1024 * 1024;
 const MAX_LIBRARY_ASSETS:u64=30*1024*1024*1024;
 const MAX_LIBRARY_FILE:u64=32*1024*1024*1024;
-const MEDIA_INLINE:usize=32*1024*1024;
+const MEDIA_INLINE:usize=48*1024*1024;
 fn asset_limit(role:&str)->usize{if role=="media"{MAX_MEDIA}else{MAX_ASSET}}
 fn check_storage_budget(c:&Connection,additional:u64)->R<()>{
  let total:i64=c.query_row("SELECT COALESCE(SUM(size),0) FROM assets",[],|r|r.get(0)).map_err(err)?;
@@ -278,11 +278,43 @@ async fn save_open_media(app:tauri::AppHandle,module_id:String,asset_id:i64,sha2
     export_asset_to(&c,&module_id,asset_id,file.path())?;
     open::that(file.path()).map_err(err)?;Ok(true)
 }
+#[derive(serde::Deserialize)]
+struct MediaExportItem{name:String,sha256:String,size:u64}
+#[tauri::command]
+async fn export_media_collection(app:tauri::AppHandle,module_id:String,items:Vec<MediaExportItem>,html:String)->R<Option<String>>{
+    if items.is_empty()||items.len()>40||html.len()>256*1024{return Err("Colección audiovisual inválida.".into());}
+    let mut names=std::collections::HashSet::new();
+    for a in &items{
+      asset_slot("media",&a.name)?;
+      if !a.name.starts_with("av-")||!a.name.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'||b==b'.')||a.name.contains("..")||!names.insert(a.name.to_ascii_lowercase())||a.size==0||a.size>MAX_MEDIA as u64||a.sha256.len()!=64||!a.sha256.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Original audiovisual inválido.".into());}
+    }
+    let Some(folder)=rfd::AsyncFileDialog::new().pick_folder().await else{return Ok(None)};
+    let total=items.iter().map(|a|a.size).sum::<u64>();
+    if fs2::available_space(folder.path()).map_err(err)?<total.saturating_add(html.len() as u64).saturating_add(64*1024*1024){return Err("Espacio insuficiente en el destino.".into());}
+    let c=connect(&app)?;check_module(&c,&module_id)?;
+    let tx=c.unchecked_transaction().map_err(err)?;
+    let dir=tempfile::Builder::new().prefix("FP360_audiovisuales_").tempdir_in(folder.path()).map_err(err)?;
+    for a in &items{
+      let id:i64=tx.query_row("SELECT id FROM assets WHERE module_id=?1 AND role='media' AND active=1 AND name=?2 AND sha256=?3 AND size=?4",params![module_id,a.name,a.sha256,a.size as i64],|r|r.get(0)).map_err(err)?;
+      export_asset_to(&tx,&module_id,id,&dir.path().join(&a.name))?;
+    }
+    let mut index=std::fs::File::create(dir.path().join("recursos.html")).map_err(err)?;
+    std::io::Write::write_all(&mut index,html.as_bytes()).map_err(err)?;index.sync_all().map_err(err)?;drop(index);
+    tx.commit().map_err(err)?;
+    Ok(Some(dir.into_path().to_string_lossy().into_owned()))
+}
 fn backup_to(c:&Connection,path:&Path)->R<()>{
     if path.exists(){return Err("Elige un nombre de copia nuevo.".into());}
+    check_storage_budget(c,0)?;
+    let pages:i64=c.query_row("PRAGMA page_count",[],|r|r.get(0)).map_err(err)?;
+    let free:i64=c.query_row("PRAGMA freelist_count",[],|r|r.get(0)).map_err(err)?;
+    let page_size:i64=c.query_row("PRAGMA page_size",[],|r|r.get(0)).map_err(err)?;
+    let estimate=((pages-free).max(0) as u64).saturating_mul(page_size.max(0) as u64);
+    if fs2::available_space(path.parent().ok_or("Carpeta no válida.")?).map_err(err)?<estimate.saturating_add(64*1024*1024){return Err("Espacio insuficiente para la copia.".into());}
     let tmp=tempfile::NamedTempFile::new_in(path.parent().ok_or("Carpeta no válida.")?).map_err(err)?.into_temp_path();
     let dest=tmp.to_str().ok_or("Ruta no válida.")?;
     c.execute("VACUUM INTO ?1",[dest]).map_err(err)?;
+    if std::fs::metadata(&tmp).map_err(err)?.len()>MAX_LIBRARY_FILE{return Err("Copia superior a 32 GiB.".into());}
     {let check=Connection::open(dest).map_err(err)?;let result:String=check.query_row("PRAGMA integrity_check",[],|r|r.get(0)).map_err(err)?;if result!="ok"{return Err("Copia no íntegra.".into());}}
     tmp.persist_noclobber(path).map_err(err)?;
     Ok(())
@@ -489,7 +521,7 @@ fn main() {
             fs2::FileExt::try_lock_exclusive(&lock).map_err(|_|std::io::Error::new(std::io::ErrorKind::AlreadyExists,"Motor Editorial FP360 ya está abierto. Cierra la otra instancia."))?;
             app.manage(lock);Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_library,save_library,load_curriculum_library,save_curriculum_library,copy_text,open_provider,export_text,list_assets,import_asset,import_media,read_media,save_open_media,storage_status,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook,export_production,api::api_generate,credentials::credential_status,credentials::credential_save,credentials::credential_delete,restore::inspect_restore,restore::apply_restore,restore::cancel_restore,restore::export_module,restore::apply_merge,restore::create_edition,restore::apply_edition_update,backup::auto_backup_status,backup::auto_backup_settings,backup::auto_backup_tick,encrypted::export_encrypted,legal::fetch_legal_source,native_smoke_enabled,native_smoke_finish])
+        .invoke_handler(tauri::generate_handler![load_library,save_library,load_curriculum_library,save_curriculum_library,copy_text,open_provider,export_text,list_assets,import_asset,import_media,read_media,save_open_media,storage_status,export_media_collection,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook,export_production,api::api_generate,credentials::credential_status,credentials::credential_save,credentials::credential_delete,restore::inspect_restore,restore::apply_restore,restore::cancel_restore,restore::export_module,restore::apply_merge,restore::create_edition,restore::apply_edition_update,backup::auto_backup_status,backup::auto_backup_settings,backup::auto_backup_tick,encrypted::export_encrypted,legal::fetch_legal_source,native_smoke_enabled,native_smoke_finish])
         .run(tauri::generate_context!())
         .expect("Error al iniciar Motor Editorial FP360");
 }
@@ -526,6 +558,20 @@ mod tests {
         let a=assets(&c,"a").unwrap();assert!(!a[0].active);assert!(a[1].active);
         assert_eq!(assets(&c,"b").unwrap().len(),1);
         assert!(add_original(&mut c,"a","cover","x.exe",b"bad").is_err());
+    }
+    #[test] fn audiovisual_stream_crosses_old_limit_and_preserves_hash(){
+        let mut c=database(Path::new(":memory:")).unwrap();
+        store(&c,r#"{"version":1,"modules":[{"id":"a","units":[{}]}]}"#).unwrap();
+        let size=21*1024*1024+3;let mut data=vec![0u8;size];data[..3].copy_from_slice(b"ID3");
+        let a=import_media_stream(&mut c,"a","av-audio1.mp3","mp3",&mut std::io::Cursor::new(&data),size as u64).unwrap();
+        assert_eq!(a.size,size as i64);assert_eq!(a.sha256,format!("{:x}",Sha256::digest(&data)));
+        assert!(import_media_stream(&mut c,"a","av-audio1.mp3","mp3",&mut std::io::Cursor::new(&data),size as u64).is_err());
+        let d=tempfile::tempdir().unwrap();let target=d.path().join("audio.mp3");
+        export_asset_to(&c,"a",a.id,&target).unwrap();assert_eq!(std::fs::read(&target).unwrap(),data);
+        assert!(export_asset_to(&c,"a",a.id,&target).is_err());
+        assert!(import_media_stream(&mut c,"a","av-bad.mp3","mp3",&mut std::io::Cursor::new(b"bad"),3).is_err());
+        assert_eq!(assets(&c,"a").unwrap().len(),1);
+        assert!(import_media_stream(&mut c,"a","av-long.mp3","mp3",&mut std::io::Cursor::new(b"ID3"),MAX_MEDIA as u64+1).is_err());
     }
     #[test] fn backup_includes_binary_and_config(){
         let mut c=database(Path::new(":memory:")).unwrap();
