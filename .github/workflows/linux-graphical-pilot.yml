@@ -1,0 +1,47 @@
+name: Linux graphical window pilot
+on:
+  push:
+    branches: [fp360-linux-pilot]
+    paths:
+      - .github/workflows/linux-graphical-pilot.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  graphical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: motor-editorial-linux-pilot
+          run-id: 50146665073
+          github-token: ${{ github.token }}
+          path: pilot
+      - run: |
+          mkdir -p evidence
+          chmod 777 evidence
+          docker run --rm -v "$PWD/pilot:/pilot:ro" -v "$PWD/evidence:/evidence" debian:13 bash -euxc '
+            apt-get update
+            apt-get install -y --no-install-recommends xvfb xauth dbus-x11 xdotool openbox imagemagick
+            mapfile -d "" files < <(find /pilot -type f -name "*.deb" -print0)
+            test "${#files[@]}" -eq 1
+            apt-get install -y --no-remove "${files[0]}"
+            useradd -m fp360lab
+            runuser -u fp360lab -- xvfb-run -a dbus-run-session -- bash -euxc "
+              openbox >/tmp/wm.log 2>&1 &
+              /usr/bin/motor-editorial-fp360 >/evidence/app.log 2>&1 &
+              pid=\$!
+              trap \"kill \$pid 2>/dev/null || true\" EXIT
+              timeout 90 xdotool search --sync --onlyvisible --name \"Motor Editorial\"
+              sleep 5
+              kill -0 \$pid
+              import -window root /evidence/desktop.png
+            "
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: motor-editorial-graphical-evidence
+          path: evidence
