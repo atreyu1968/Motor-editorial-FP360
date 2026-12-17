@@ -12,11 +12,11 @@ test('Valida preguntas y tolerancias; rechaza duplicados, CE falsos y datos no v
 test('Corrección determinista, formato decimal y estado acotado SCORM',()=>{
  const r=rules();assert.equal(r.score(d.questions,[1,'107,00']).percent,100);
  assert.equal(r.score(d.questions,[0,'106.9']).percent,0);assert.equal(r.number('1.000,00'),null);
- assert.equal(r.number('Infinity'),null);assert.equal(r.number(''),null);
+ assert.equal(r.number('Infinity'),null);assert.equal(r.number('0,111'),null);assert.equal(r.number(''),null);
  assert.throws(()=>r.validateState({v:1,p:'other',a:[1,'107'],done:false},d.questions,'p1'));
  assert.throws(()=>r.validateState({v:1,p:'p1',a:[null,'107'],done:true},d.questions,'p1'));
  const q=Array.from({length:30},(_,i)=>({...d.questions[1],id:'q'+i}));
- const state=r.validateState({v:1,p:'p'.repeat(100),a:q.map(()=> '0.'+'1'.repeat(38)),done:false},q,'p'.repeat(100));
+ const state=r.validateState({v:1,p:'p'.repeat(100),a:q.map(()=> '999999999999,99'),done:false},q,'p'.repeat(100));
  assert.ok(JSON.stringify(state).length<=4096);
 });
 test('HTML autónomo con copia verificada y script compilable; escapa textos',()=>{
