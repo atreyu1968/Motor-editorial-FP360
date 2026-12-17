@@ -1,0 +1,36 @@
+name: Linux DEB installation pilot
+on:
+  push:
+    branches: [fp360-linux-pilot]
+    paths:
+      - .github/workflows/linux-deb-install-pilot.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: motor-editorial-linux-pilot
+          run-id: 50146665073
+          github-token: ${{ github.token }}
+          path: pilot
+      - run: |
+          docker run --rm -v "$PWD/pilot:/pilot:ro" debian:13 bash -euxc '
+            apt-get update
+            mapfile -d "" files < <(find /pilot -type f -name "*.deb" -print0)
+            test "${#files[@]}" -eq 1
+            file="${files[0]}"
+            sha256sum "$file"
+            dpkg-deb --field "$file" Package Version Architecture Depends
+            pkg=$(dpkg-deb --field "$file" Package)
+            apt-get install -y --no-remove "$file"
+            dpkg-query -W -f="\${Status}\n" "$pkg" | grep -Fx "install ok installed"
+            dpkg -L "$pkg"
+            apt-get check
+            apt-get remove -y "$pkg"
+          '
