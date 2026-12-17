@@ -1,10 +1,10 @@
-use super::{database,validate,asset_slot,err,R,MAX_ASSET,MAX_BYTES};
+use super::{database,validate,asset_slot,asset_limit,copy_blob_verified,err,R,MAX_LIBRARY_FILE,MAX_LIBRARY_ASSETS,MAX_BYTES};
 use rusqlite::{Connection,OpenFlags,params,OptionalExtension,TransactionBehavior};
 use serde::Serialize;
 use sha2::{Digest,Sha256};
 use std::{path::{Path,PathBuf},sync::Mutex,collections::HashSet};
 use tauri::Manager;
-const MAX_DB:u64=2*1024*1024*1024;
+const MAX_DB:u64=MAX_LIBRARY_FILE;
 #[derive(Clone,Serialize,Debug)]
 #[serde(rename_all="camelCase")]
 pub struct Preview{
@@ -14,7 +14,7 @@ struct Stage{path:tempfile::TempPath,preview:Preview}
 #[derive(Default)]
 pub struct RestoreState(Mutex<Option<Stage>>);
 fn source(path:&Path)->R<Connection>{
- if std::fs::metadata(path).map_err(err)?.len()>MAX_DB{return Err("Copia superior a 2 GiB.".into())}
+ if std::fs::metadata(path).map_err(err)?.len()>MAX_DB{return Err("Copia superior a 32 GiB.".into())}
  let c=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(err)?;
  c.busy_timeout(std::time::Duration::from_secs(5)).map_err(err)?;
  c.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;").map_err(err)?;
@@ -61,21 +61,35 @@ fn transfer(c:&Connection,dest:Option<&Connection>,required:bool)->R<Preview>{
   p.payload=Some(raw);
  }
  let mut active=HashSet::new();let mut versions=HashSet::new();
- let mut st=c.prepare("SELECT id,module_id,role,slot,name,version,sha256,size,active,length(data),data,created_at FROM assets ORDER BY id").map_err(err)?;
+ let mut st=c.prepare("SELECT id,module_id,role,slot,name,version,sha256,size,active,length(data),created_at FROM assets ORDER BY id").map_err(err)?;
  let mut rows=st.query([]).map_err(err)?;
  while let Some(r)=rows.next().map_err(err)?{
   let id:i64=r.get(0).map_err(err)?;let module:String=r.get(1).map_err(err)?;let role:String=r.get(2).map_err(err)?;let slot:String=r.get(3).map_err(err)?;let name:String=r.get(4).map_err(err)?;
   let ver:i64=r.get(5).map_err(err)?;let hash:String=r.get(6).map_err(err)?;let size:i64=r.get(7).map_err(err)?;let enabled:i64=r.get(8).map_err(err)?;let length:i64=r.get(9).map_err(err)?;
-  if id<=0||module.is_empty()||module.len()>128||ver<1||asset_slot(&role,&name)?!=slot||!matches!(enabled,0|1)||size<=0||size>MAX_ASSET as i64||size!=length{return Err("Metadatos de original incompatibles.".into())}
+  if id<=0||module.is_empty()||module.len()>128||ver<1||asset_slot(&role,&name)?!=slot||!matches!(enabled,0|1)||size<=0||size>asset_limit(&role) as i64||size!=length{return Err("Metadatos de original incompatibles.".into())}
   if !versions.insert((module.clone(),slot.clone(),ver))||(enabled==1&&!active.insert((module.clone(),slot.clone()))){return Err("Versiones de originales duplicadas.".into())}
   p.assets+=1;p.asset_bytes+=size as u64;
-  if p.assets>50000||p.asset_bytes>MAX_DB{return Err("Límite de originales excedido.".into())}
-  let data:Vec<u8>=r.get(10).map_err(err)?;let created:String=r.get(11).map_err(err)?;
-  if format!("{:x}",Sha256::digest(&data))!=hash{return Err(format!("Huella SHA-256 incorrecta: {}",name))}
+  if p.assets>50000||p.asset_bytes>MAX_LIBRARY_ASSETS{return Err("Límite de originales excedido.".into())}
+  let created:String=r.get(10).map_err(err)?;
   if !ids.contains(&module){p.orphan_assets+=1}
-  if let Some(d)=dest{d.execute("INSERT INTO assets(id,module_id,role,slot,name,version,sha256,size,active,data,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![id,module,role,slot,name,ver,hash,size,enabled,data,created]).map_err(err)?;}
+  if let Some(d)=dest{
+   d.execute("INSERT INTO assets(id,module_id,role,slot,name,version,sha256,size,active,data,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![id,module,role,slot,name,ver,hash,size,enabled,rusqlite::blob::ZeroBlob(size as i32),created]).map_err(err)?;
+   let mut target=d.blob_open(rusqlite::DatabaseName::Main,"assets","data",id,false).map_err(err)?;
+   copy_blob_verified(c,id,size as u64,&hash,Some(&mut target))?;
+  }else{copy_blob_verified(c,id,size as u64,&hash,None)?;}
  }
  Ok(p)
+}
+fn copy_row_blob(source:&Connection,dest:&Connection,r:&rusqlite::Row<'_>,preserve_id:bool)->R<()>{
+ let old_id:i64=r.get(0).map_err(err)?;let module:String=r.get(1).map_err(err)?;let role:String=r.get(2).map_err(err)?;let slot:String=r.get(3).map_err(err)?;let name:String=r.get(4).map_err(err)?;let ver:i64=r.get(5).map_err(err)?;let hash:String=r.get(6).map_err(err)?;let size:i64=r.get(7).map_err(err)?;let active:i64=r.get(8).map_err(err)?;let created:String=r.get(9).map_err(err)?;
+ if size<=0||size>asset_limit(&role) as i64||asset_slot(&role,&name)?!=slot{return Err("Original incompatible.".into());}
+ let id=if preserve_id{
+  dest.execute("INSERT INTO assets(id,module_id,role,slot,name,version,sha256,size,active,data,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![old_id,module,role,slot,name,ver,hash,size,active,rusqlite::blob::ZeroBlob(size as i32),created]).map_err(err)?;old_id
+ }else{
+  dest.execute("INSERT INTO assets(module_id,role,slot,name,version,sha256,size,active,data,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![module,role,slot,name,ver,hash,size,active,rusqlite::blob::ZeroBlob(size as i32),created]).map_err(err)?;dest.last_insert_rowid()
+ };
+ let mut target=dest.blob_open(rusqlite::DatabaseName::Main,"assets","data",id,false).map_err(err)?;
+ copy_blob_verified(source,old_id,size as u64,&hash,Some(&mut target))
 }
 fn snapshot(c:&Connection,dir:&Path,prefix:&str,required:bool)->R<(tempfile::TempPath,Preview)>{
  std::fs::create_dir_all(dir).map_err(err)?;
@@ -154,10 +168,10 @@ pub(crate) fn export_module_to(c:&Connection,module_id:&str,include_evaluation:b
  {
   let mut dest=database(&temp)?;let d=dest.transaction().map_err(err)?;
   super::store(&d,&payload)?;
-  let mut st=tx.prepare("SELECT id,module_id,role,slot,name,version,sha256,size,active,data,created_at FROM assets WHERE module_id=?1 ORDER BY id").map_err(err)?;
+  let mut st=tx.prepare("SELECT id,module_id,role,slot,name,version,sha256,size,active,created_at FROM assets WHERE module_id=?1 ORDER BY id").map_err(err)?;
   let mut rows=st.query([module_id]).map_err(err)?;
   while let Some(r)=rows.next().map_err(err)?{
-   d.execute("INSERT INTO assets(id,module_id,role,slot,name,version,sha256,size,active,data,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![r.get::<_,i64>(0).map_err(err)?,r.get::<_,String>(1).map_err(err)?,r.get::<_,String>(2).map_err(err)?,r.get::<_,String>(3).map_err(err)?,r.get::<_,String>(4).map_err(err)?,r.get::<_,i64>(5).map_err(err)?,r.get::<_,String>(6).map_err(err)?,r.get::<_,i64>(7).map_err(err)?,r.get::<_,i64>(8).map_err(err)?,r.get::<_,Vec<u8>>(9).map_err(err)?,r.get::<_,String>(10).map_err(err)?]).map_err(err)?;
+   copy_row_blob(&tx,&d,r,true)?;
   }
   d.commit().map_err(err)?;transfer(&dest,None,true)?;
  }
@@ -202,10 +216,10 @@ fn merge(c:&mut Connection,stage:&Stage,dir:&Path,expected:Option<&str>)->R<(Str
  let (safety,_)=snapshot(&tx,dir,"FP360_antes_de_incorporar-",false)?;let saved=safety.keep().map_err(err)?;
  // Remap only the local SQLite primary key. Module/unit/version identifiers
  // and the asset metadata/hash/order remain unchanged.
- let mut st=src.prepare("SELECT module_id,role,slot,name,version,sha256,size,active,data,created_at FROM assets ORDER BY id").map_err(err)?;
+ let mut st=src.prepare("SELECT id,module_id,role,slot,name,version,sha256,size,active,created_at FROM assets ORDER BY id").map_err(err)?;
  let mut rows=st.query([]).map_err(err)?;
  while let Some(r)=rows.next().map_err(err)?{
-  tx.execute("INSERT INTO assets(module_id,role,slot,name,version,sha256,size,active,data,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![r.get::<_,String>(0).map_err(err)?,r.get::<_,String>(1).map_err(err)?,r.get::<_,String>(2).map_err(err)?,r.get::<_,String>(3).map_err(err)?,r.get::<_,i64>(4).map_err(err)?,r.get::<_,String>(5).map_err(err)?,r.get::<_,i64>(6).map_err(err)?,r.get::<_,i64>(7).map_err(err)?,r.get::<_,Vec<u8>>(8).map_err(err)?,r.get::<_,String>(9).map_err(err)?]).map_err(err)?;
+  copy_row_blob(&src,&tx,r,false)?;
  }
  super::store(&tx,&payload)?;transfer(&tx,None,true)?;tx.commit().map_err(err)?;
  Ok((payload,saved))
@@ -237,7 +251,9 @@ fn fork_edition(c:&mut Connection,source_id:&str,module:&serde_json::Value,copy_
  let count:i64=tx.query_row("SELECT count(*) FROM assets WHERE module_id=?1",[id],|r|r.get(0)).map_err(err)?;
  if count>0{return Err("Hay originales con el identificador de destino.".into())}
  if copy_assets{
-  tx.execute("INSERT INTO assets(module_id,role,slot,name,version,sha256,size,active,data,created_at) SELECT ?1,role,slot,name,version,sha256,size,active,data,created_at FROM assets WHERE module_id=?2 ORDER BY id",params![id,source_id]).map_err(err)?;
+  let additional:i64=tx.query_row("SELECT COALESCE(SUM(size),0) FROM assets WHERE module_id=?1 AND role<>'media'",[source_id],|r|r.get(0)).map_err(err)?;
+  super::check_storage_budget(&tx,additional as u64)?;
+  tx.execute("INSERT INTO assets(module_id,role,slot,name,version,sha256,size,active,data,created_at) SELECT ?1,role,slot,name,version,sha256,size,active,data,created_at FROM assets WHERE module_id=?2 AND role<>'media' ORDER BY id",params![id,source_id]).map_err(err)?;
  }
  root["modules"].as_array_mut().ok_or("Biblioteca inválida.")?.push(module.clone());
  root["mid"]=module["id"].clone();root["uid"]=module["units"][0]["id"].clone();
@@ -267,10 +283,10 @@ fn replace_edition(c:&mut Connection,stage:&Stage,dir:&Path,expected:Option<&str
  let payload=root.to_string();validate(&payload)?;
  let (safety,_)=snapshot(&tx,dir,"FP360_antes_de_actualizar_edicion-",false)?;let saved=safety.keep().map_err(err)?;
  tx.execute("DELETE FROM assets WHERE module_id=?1",[id]).map_err(err)?;
- let mut st=src.prepare("SELECT module_id,role,slot,name,version,sha256,size,active,data,created_at FROM assets ORDER BY id").map_err(err)?;
+ let mut st=src.prepare("SELECT id,module_id,role,slot,name,version,sha256,size,active,created_at FROM assets ORDER BY id").map_err(err)?;
  let mut rows=st.query([]).map_err(err)?;
  while let Some(r)=rows.next().map_err(err)?{
-  tx.execute("INSERT INTO assets(module_id,role,slot,name,version,sha256,size,active,data,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![r.get::<_,String>(0).map_err(err)?,r.get::<_,String>(1).map_err(err)?,r.get::<_,String>(2).map_err(err)?,r.get::<_,String>(3).map_err(err)?,r.get::<_,i64>(4).map_err(err)?,r.get::<_,String>(5).map_err(err)?,r.get::<_,i64>(6).map_err(err)?,r.get::<_,i64>(7).map_err(err)?,r.get::<_,Vec<u8>>(8).map_err(err)?,r.get::<_,String>(9).map_err(err)?]).map_err(err)?;
+  copy_row_blob(&src,&tx,r,false)?;
  }
  super::store(&tx,&payload)?;transfer(&tx,None,true)?;tx.commit().map_err(err)?;Ok((payload,saved))
 }

@@ -498,6 +498,8 @@ try{
    await p.locator('#activities input').nth(0).fill('84');await p.locator('#activities input').nth(1).fill('1284');
    await p.locator('#activities input[type=radio]').nth(1).check();await p.locator('#activities textarea').fill('Respuesta ficticia');
    assert.equal(await p.locator('#finish').isDisabled(),true);
+   for(const button of await p.getByRole('button',{name:'Confirmar respuesta definitiva',exact:true}).all()){ /* Locator indices change after confirmation; use the first remaining. */ p.once('dialog',d=>d.accept());await p.getByRole('button',{name:'Confirmar respuesta definitiva',exact:true}).first().click(); }
+   assert.equal(await p.locator('#activities input').nth(0).isDisabled(),true);
    const download=async()=>{const promise=p.waitForEvent('download');await p.locator('#download').click();return (await promise).path()};
    const copy=await download();await p.locator('#verifyFile').setInputFiles(await copy);await p.waitForFunction(()=>!document.getElementById('finish').disabled);
    p.once('dialog',d=>d.accept());await p.locator('#finish').click();assert.equal(await p.locator('#exit').isDisabled(),true);

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import * as FP360VISUAL from '../editorial/visual.mjs';
 import {normalizeBook} from '../editorial/gradebook.mjs';
 import {normalizeProduction,normalizeAuditRules,normalizeApiLedger,normalizeEdition} from '../editorial/production.mjs';
 const html=fs.readFileSync(new URL('../frontend/index.html',import.meta.url),'utf8');
@@ -10,7 +11,7 @@ test('JavaScript compila',()=>{new vm.Script(script)});
 test('Motor de composición y aislamiento',()=>{
  const cut=script.indexOf('for(const f of [...mFields,...uFields]){$(f).addEventListener');
  assert.ok(cut>0);
- const c=vm.createContext({TextEncoder,window:{FP360GRADE:{normalizeBook},FP360PRODUCTION:{normalizeProduction,normalizeAuditRules,normalizeApiLedger,normalizeEdition}},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
+ const c=vm.createContext({TextEncoder,window:{FP360VISUAL,FP360GRADE:{normalizeBook},FP360PRODUCTION:{normalizeProduction,normalizeAuditRules,normalizeApiLedger,normalizeEdition}},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
  vm.runInContext(script.slice(0,cut),c);
  const run=s=>vm.runInContext(s,c);
  assert.equal(run("provider()"),"ChatGPT");
@@ -33,7 +34,7 @@ test('Motor de composición y aislamiento',()=>{
 
 test('Inventario activo y revocación de aprobación',()=>{
  const cut=script.indexOf('for(const f of [...mFields,...uFields]){$(f).addEventListener');
- const c=vm.createContext({TextEncoder,window:{FP360GRADE:{normalizeBook},FP360PRODUCTION:{normalizeProduction,normalizeAuditRules,normalizeApiLedger,normalizeEdition}},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
+ const c=vm.createContext({TextEncoder,window:{FP360VISUAL,FP360GRADE:{normalizeBook},FP360PRODUCTION:{normalizeProduction,normalizeAuditRules,normalizeApiLedger,normalizeEdition}},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
  vm.runInContext(script.slice(0,cut),c);const run=s=>vm.runInContext(s,c);
  run("M().approved=true; const a={role:'cover',name:'portada.png',version:2,sha256:'abc',active:true}; const old={...a,name:'antigua.png',active:false};");
  assert.ok(run("acceptAssetInventory(M(),[a,old])"));assert.equal(run("M().approved"),false);
@@ -44,7 +45,7 @@ test('Inventario activo y revocación de aprobación',()=>{
 
 const editorialVM=()=>{
  const cut=script.indexOf('for(const f of [...mFields,...uFields]){$(f).addEventListener');
- const c=vm.createContext({TextEncoder,window:{FP360GRADE:{normalizeBook},FP360PRODUCTION:{normalizeProduction,normalizeAuditRules,normalizeApiLedger,normalizeEdition}},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
+ const c=vm.createContext({TextEncoder,window:{FP360VISUAL,FP360GRADE:{normalizeBook},FP360PRODUCTION:{normalizeProduction,normalizeAuditRules,normalizeApiLedger,normalizeEdition}},localStorage:{getItem:()=>null},document:{getElementById:()=>({})}});
  vm.runInContext(script.slice(0,cut),c);return (s)=>vm.runInContext(s,c);
 };
 const fixture={schema:'fp360.editorial.v1',type:'manual',audience:'alumnado',module:'Módulo A',unit:'UT1',title:'Manual de prueba',criteria:[{id:'RA1.a',text:'Identificar recursos.'}],sections:[{title:'Introducción',criteria:['RA1.a'],blocks:[{kind:'paragraph',text:'Texto'},{kind:'list',items:['Uno']},{kind:'table',headers:['A','B'],rows:[['1','2']]},{kind:'callout',title:'Atención',text:'Ejemplo'},{kind:'image',asset:'portada.png',alt:'Portada del módulo',caption:''}]}]};
@@ -85,4 +86,27 @@ test('Conservación de reglas de coherencia en una biblioteca actualizada y rech
  assert.equal(run("U().auditRules[0].literal"),'10/03/2026');
  run("delete U().auditRules;state=normalize(JSON.parse(JSON.stringify(state)))");assert.equal(run("U().auditRules.length"),0);
  assert.throws(()=>run("U().auditRules=[{task:'unknown',mode:'contains',label:'Fecha',literal:'10/03/2026'}];normalize(JSON.parse(JSON.stringify(state)))"));
+});
+
+
+test('Compatibilidad: biblioteca anterior conserva maestros, planes, versiones e identidad',async()=>{
+ const {pilot}=await import('../audit/pilot-fixture.mjs');
+ const [P,G,PR,PF,EX]=await Promise.all([import('../editorial/production.mjs'),import('../editorial/gradebook.mjs'),import('../editorial/practice.mjs'),import('../editorial/portfolio.mjs'),import('../editorial/exam.mjs')]);
+ const {m,u}=pilot(),legacy={version:1,modules:[m],mid:m.id,uid:u.id};
+ const cut=script.indexOf('for(const f of [...mFields,...uFields]){$(f).addEventListener');
+ const c=vm.createContext({TextEncoder,window:{FP360VISUAL,FP360GRADE:G,FP360PRODUCTION:P,FP360PRACTICE:PR,FP360PORTFOLIO:PF,FP360EXAM:EX},localStorage:{getItem:()=>JSON.stringify(legacy)},document:{getElementById:()=>({})}});
+ vm.runInContext(script.slice(0,cut),c);const run=s=>vm.runInContext(s,c);
+ assert.equal(run('browserLoadFailed'),false);
+ const restored=JSON.parse(run('JSON.stringify(state)')),unit=restored.modules[0].units[0];
+ for(const k of ['editorialDocs','practiceDocs','portfolioDocs','examDocs','production'])assert.deepEqual(unit[k],u[k]);
+ assert.deepEqual(restored.modules[0].gradeBook,m.gradeBook);
+ assert.equal(restored.mid,m.id);assert.equal(restored.uid,u.id);
+ assert.equal(run('JSON.stringify(normalize(JSON.parse(JSON.stringify(state))))'),JSON.stringify(restored));
+});
+test('Una biblioteca ilegible no se sobrescribe durante el arranque en navegador',()=>{
+ const cut=script.indexOf('for(const f of [...mFields,...uFields]){$(f).addEventListener'),broken='{"version":99,"modules":[{"original":"PRESERVAR"}]}',status={};
+ const writes=[];const c=vm.createContext({TextEncoder,window:{FP360VISUAL,FP360GRADE:{normalizeBook},FP360PRODUCTION:{normalizeProduction,normalizeAuditRules,normalizeApiLedger,normalizeEdition}},localStorage:{getItem:()=>broken,setItem:(...a)=>writes.push(a)},document:{getElementById:()=>status}});
+ vm.runInContext(script.slice(0,cut),c);
+ assert.equal(vm.runInContext('browserLoadFailed',c),true);assert.equal(vm.runInContext('browserRecoveryRaw',c),broken);
+ vm.runInContext('browserSave()',c);assert.equal(writes.length,0);assert.match(status.textContent,/Guardado automático bloqueado/);
 });

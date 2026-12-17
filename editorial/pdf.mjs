@@ -17,7 +17,7 @@ export function generatePdf(doc,config={},images={},options={}){
  if(!draft&&(!a.cover||!a.header||!a.footer))throw Error('Se requieren portada, cabecera y pie activos para una edición no marcada como borrador.');
  const headerHeight=15,footerHeight=12;
  const top=Math.max(l.top,headerHeight+5),bottom=Math.min(l.bottom,H-footerHeight-5);
- let y=top, page=1, audit=[];
+ let y=top, page=1, audit=[], bleed=[];
  const size=(n,bold=false)=>{p.setFont('helvetica',bold?'bold':'normal');p.setFontSize(n);p.setTextColor(ink)};
  const lines=(s,w,n,bold=false)=>{
   if(w<=0)throw Error('Ancho de composición insuficiente.');
@@ -38,7 +38,7 @@ export function generatePdf(doc,config={},images={},options={}){
   if(x<l.x-0.01||x+w>l.right+0.01||yy<top-0.01||yy+h>bottom+0.01)throw Error('Bloque fuera del área útil: '+kind);
   audit.push({page,kind,x,y:yy,width:w,height:h});
  }
- function imageFit(img,x,yy,w,h,mode='contain'){
+ function imageFit(img,x,yy,w,h,mode='contain',role=''){
   if(!img||!img.data||!Number.isFinite(img.width)||!Number.isFinite(img.height)||img.width<=0||img.height<=0)throw Error('Imagen no válida.');
   const scale=mode==='cover'?Math.max(w/img.width,h/img.height):Math.min(w/img.width,h/img.height);
   const dw=img.width*scale,dh=img.height*scale;
@@ -46,6 +46,7 @@ export function generatePdf(doc,config={},images={},options={}){
   p.rect(x,yy,w,h,null);p.clip();p.discardPath();
   p.addImage(img.data,'JPEG',x+(w-dw)/2,yy+(h-dh)/2,dw,dh,img.alias, 'FAST');
   p.restoreGraphicsState();
+  if(role)bleed.push({page,role,x,y:yy,width:w,height:h,mode});
  }
  function drawLines(arr,x,yy,n,bold=false,color=ink){
   size(n,bold);p.setTextColor(color);
@@ -55,9 +56,9 @@ export function generatePdf(doc,config={},images={},options={}){
  function newPage(){
   p.addPage();page++;y=top;
   p.setFillColor(navy);p.rect(0,0,W,headerHeight,'F');
-  if(a.header)imageFit(a.header,0,0,W,headerHeight,'cover');
+  if(a.header)imageFit(a.header,0,0,W,headerHeight,'cover','header');
   p.setFillColor(navy);p.rect(0,H-footerHeight,W,footerHeight,'F');
-  if(a.footer)imageFit(a.footer,0,H-footerHeight,W,footerHeight,'cover');
+  if(a.footer)imageFit(a.footer,0,H-footerHeight,W,footerHeight,'cover','footer');
   // Opaque number tag protects contrast over any graphic.
   p.setFillColor(navy);p.rect(W-48,H-footerHeight,48,footerHeight,'F');
   size(10,true);p.setTextColor('#ffffff');p.text((draft?'BORRADOR | ':'')+String(page-1),W-6,H-4,{align:'right'});
@@ -111,7 +112,7 @@ export function generatePdf(doc,config={},images={},options={}){
  // Cover is full bleed in the PDF, not a promise of borderless printer output.
  const cover=doc.audience==='profesorado'?(a.teacher||a.cover):a.cover;
  p.setFillColor(navy);p.rect(0,0,W,H,'F');
- if(cover)imageFit(cover,0,0,W,H,'cover');
+ if(cover)imageFit(cover,0,0,W,H,'cover','cover');
  else{p.setFillColor(teal);p.triangle(0,H,0,145,W,H,'F');p.setFillColor(gold);p.rect(0,H-8,W,8,'F')}
  const titleLines=lines(doc.title, W-40,23,true),meta=lines(doc.module+' | '+doc.unit,W-40,12);
  const coverHeight=12+titleLines.length*lineHeight(23)+meta.length*lineHeight(12)+22;
@@ -120,7 +121,7 @@ export function generatePdf(doc,config={},images={},options={}){
  p.setFillColor(navy);p.rect(15,coverY,W-30,coverHeight,'F');
  drawLines(titleLines,20,coverY+5,23,true,'#ffffff');
  drawLines(meta,20,coverY+7+titleLines.length*lineHeight(23),12,false,'#ffffff');
- size(10,true);p.setTextColor('#ffffff');p.text((draft?'BORRADOR PARA REVISIÓN | ':'')+(doc.audience==='profesorado'?'PROFESORADO':'ALUMNADO'),20,H-26);
+ size(10,true);p.setTextColor('#ffffff');p.text((draft?'BORRADOR PARA REVISIÓN | ':options.reviewedProgramming?'REVISADA POR DOCENTE | ':'')+(doc.audience==='profesorado'?'PROFESORADO':'ALUMNADO'),20,H-26);
  newPage();
  for(const s of doc.sections){
   const hh=lines(s.title,l.width,l.font+3,true).length*lineHeight(l.font+3);
@@ -145,6 +146,6 @@ export function generatePdf(doc,config={},images={},options={}){
   }
   y=Math.min(bottom,y+3);
  }
- p.setProperties({title:text(doc.title),subject:text(doc.module+' | '+doc.unit),creator:'Motor Editorial FP360',keywords:draft?'BORRADOR':'REVISIÓN DOCENTE PENDIENTE'});
- return {bytes:p.output('arraybuffer'),pages:p.getNumberOfPages(),audit,layout:{...l,top,bottom}};
+ p.setProperties({title:text(doc.title),subject:text(doc.module+' | '+doc.unit),creator:'Motor Editorial FP360',keywords:draft?'BORRADOR':options.reviewedProgramming?'REVISADA POR DOCENTE':'REVISIÓN DOCENTE PENDIENTE'});
+ return {bytes:p.output('arraybuffer'),pages:p.getNumberOfPages(),audit,bleed,layout:{...l,top,bottom}};
 }

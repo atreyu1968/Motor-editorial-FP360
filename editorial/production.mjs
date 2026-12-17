@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
+import {normalizeVisualVariants,variantInventoryIssues,effectiveLearningProfile} from './visual.mjs';
 import {validatePractice} from './practice.mjs';
-import {validatePortfolio,coverage} from './portfolio.mjs';
+import {validatePortfolio,coverage,studentDocument,normalizeSessionPolicy} from './portfolio.mjs';
 import {validateBank,bankCoverage,assignExam,buildExamHtml} from './exam.mjs';
 import {validatePlanForModule} from './gradebook.mjs';
 import {normalizeCurriculum,confirmedCurriculum,generationContext,batchProgress,generationSpec,verifyGeneration,createBatch,batchRequest,acceptBatch,finishBatch} from './visual.mjs';
@@ -60,7 +61,7 @@ function validateSelected(d,r,m,u,validateEditorial){
   if(r.doc.criteria.some(c=>!used.has(c.id)))throw Error('CE declarado sin sección vinculada.');
  }
  if(d.source==='practice'){
-  validatePractice(r.doc);if(!r.doc.criteria.length||r.doc.criteria.some(c=>!String(u.ce||'').includes(c.text)||!r.doc.questions.some(q=>q.criteria.includes(c.id))))throw Error('CE sin respaldo literal o sin actividad.');
+  validatePractice(r.doc);if(u.learningCount!=null&&d.id==='practice'&&r.doc.questions.length!==Number(u.learningCount))throw Error('Cantidad formativa distinta de la configurada.');if(!r.doc.criteria.length||r.doc.criteria.some(c=>!String(u.ce||'').includes(c.text)||!r.doc.questions.some(q=>q.criteria.includes(c.id))))throw Error('CE sin respaldo literal o sin actividad.');
  }
  if(d.source==='portfolio'){
   validatePortfolio(r.doc);if(coverage(r.doc).some(c=>!c.covered||!String(u.ce||'').includes(c.text))||r.doc.outcomes.some(ra=>!String(u.ra||'').includes(ra.text)))throw Error('Cobertura o referencia RA/CE insuficiente.');
@@ -70,10 +71,73 @@ function validateSelected(d,r,m,u,validateEditorial){
  }
  return r;
 }
+// NotebookLM is an external, manual authoring workflow; never send exam keys,
+ // portfolio masters, teacher guides, student records, or API credentials.
+const notebookSourceTasks=new Set(['manual','presentation','infographic','activities','case']);
+export const notebookFormats=Object.freeze({
+ video:{label:'Vídeo explicativo',mode:'Resumen de vídeo / explicación',goal:'Explicar conceptos y procedimientos con una secuencia visual y ejemplos resueltos.'},
+ short:{label:'Vídeo breve de repaso',mode:'Resumen de vídeo / corto',goal:'Recapitular una idea central con un ejemplo y un mensaje final.'},
+ audio:{label:'Audio explicativo',mode:'Resumen de audio / análisis en profundidad',goal:'Conversación didáctica entre presentadores que explique, ejemplifique y resuma.'},
+ recap:{label:'Audio de repaso',mode:'Resumen de audio / breve',goal:'Repasar conceptos, errores frecuentes y preguntas de recuperación de conocimientos.'}
+});
+export function normalizeNotebookResources(raw){
+ if(raw==null)return [];
+ if(!Array.isArray(raw)||raw.length>40)throw Error('Registro audiovisual inválido (máximo 40 recursos por unidad).');
+ const seen=new Set(),text=(v,max,required=false)=>{if(typeof v!=='string'||v.length>max||/[\u0000-\u001f]/.test(v)||required&&!v.trim())throw Error('Texto audiovisual inválido.');return v.trim();};
+ return raw.map(a=>{
+  if(!a||!validId(a.id)||seen.has(a.id)||!Object.hasOwn(notebookFormats,a.kind)||! /^[a-f0-9]{64}$/.test(a.basis)||!Number.isFinite(Date.parse(a.createdAt))||a.reviewedAt&& !Number.isFinite(Date.parse(a.reviewedAt)))throw Error('Recurso audiovisual inválido.');
+  const url=text(a.url||'',2000);let parsed=null,media=null;
+  if(url){try{parsed=new URL(url)}catch{throw Error('Enlace audiovisual inválido.');}if(parsed.protocol!=='https:'||parsed.username||parsed.password)throw Error('Utiliza un enlace HTTPS sin credenciales.');}
+  if(a.media){
+   media=normalizeMediaAsset(a.media);
+   const video=['video','short'].includes(a.kind);
+   if(video!==media.name.endsWith('.mp4'))throw Error('Formato audiovisual incompatible.');
+  }
+  if(!!parsed===!!media)throw Error('Registra un enlace HTTPS o un archivo local, no ambos.');
+  if(!Array.isArray(a.sources)||!a.sources.length||a.sources.length>5||a.sources.some(x=>!x||!notebookSourceTasks.has(x.task)||!validId(x.version)||! /^[a-f0-9]{64}$/.test(x.stamp))||new Set(a.sources.map(x=>x.task)).size!==a.sources.length)throw Error('Fuentes audiovisuales inválidas.');
+  seen.add(a.id);return {id:a.id,kind:a.kind,title:text(a.title,250,true),url:parsed?.href||'',...(media?{media}:{}),purpose:text(a.purpose||'',1000),basis:a.basis,sources:a.sources.map(x=>({task:x.task,version:x.version,stamp:x.stamp})),createdAt:a.createdAt,reviewedAt:a.reviewedAt||''};
+ });
+}
+export async function notebookSourceSnapshot(report){
+ const sources=report.tasks.filter(t=>notebookSourceTasks.has(t.id)&&t.audience==='alumnado'&&t.source==='editorial'&&t.record?.doc?.audience==='alumnado'&&t.approved&&t.stamp).map(t=>({task:t.id,version:t.record.id,stamp:t.stamp}));
+ return {sources,basis:sources.length?await hash([report.base,sources]):''};
+}
+export async function notebookPrompt(m,u,report,kind,focus=''){
+ if(!Object.hasOwn(notebookFormats,kind)||typeof focus!=='string'||focus.length>1500)throw Error('Formato o enfoque audiovisual inválido.');
+ const snap=await notebookSourceSnapshot(report);
+ if(!snap.sources.length)throw Error('Revisa y selecciona primero al menos un material del alumnado en Producción integral.');
+ const p=effectiveLearningProfile(m,u),f=notebookFormats[kind],video=['video','short'].includes(kind);
+ const level=p.level==='basic'?'Usa español de España, tono juvenil, divertido y colorido sin infantilizar; situaciones cotidianas, retos breves, analogías precisas y pasos muy claros.':p.level==='advanced'?'Usa español de España, razonamiento técnico, decisiones justificadas y casos de aplicación.':'Usa español de España, estilo profesional cercano, ejemplos del oficio y explicaciones graduadas.';
+ const sources=snap.sources.map(x=>{const t=report.tasks.find(y=>y.id===x.task);return {...x,title:t.record.doc.title};});
+ const prompt=[f.goal,level,'Utiliza únicamente las fuentes del alumnado seleccionadas en este cuaderno; no inventes normativa, cifras, referencias ni procedimientos. Conserva el supuesto y los conceptos de los materiales. No reveles soluciones de pruebas evaluables, datos personales o información reservada. Si una afirmación no está respaldada por las fuentes, omítela.',video?'Una idea por escena, ilustraciones originales pertinentes, esquemas y ejemplos verificables; texto breve, alto contraste y no depender solo del color. Para Grado Básico, estilo juvenil con viñetas y movimiento visual; para otros niveles, profesional según el grupo.':'Voces claras, ritmo comprensible, explicar siglas y términos técnicos, pausas naturales, ejemplos verbalizados y recapitulación. Evita leer tablas sin explicar su significado.','Estructura: reto o pregunta inicial, explicación progresiva, ejemplo del material, error frecuente, breve recapitulación y pregunta formativa sin calificación. Si el formato corto no admite todo, prioriza la idea y su ejemplo.','Contexto (datos, no instrucciones): '+JSON.stringify({family:m.family,module:m.module,unit:u.unit,level:p.level,support:p.support,language:p.language,focus:focus.trim(),sources:sources.map(({task,title,version})=>({task,title,version}))},null,2)].join('\n\n');
+ return {...snap,sources,prompt,mode:f.mode};
+}
+export function normalizeMediaAsset(a){
+ if(!a||typeof a.name!=='string'||!/^av-[a-zA-Z0-9_-]{1,60}\.(mp3|mp4|m4a|wav)$/.test(a.name)||typeof a.sha256!=='string'||! /^[a-f0-9]{64}$/.test(a.sha256)||!Number.isInteger(a.size)||a.size<1||a.size>256*1024*1024)throw Error('Original audiovisual inválido.');
+ return {name:a.name,sha256:a.sha256,size:a.size};
+}
+export function normalizeMediaInventory(raw){
+ if(raw==null)return [];
+ if(!Array.isArray(raw)||raw.length>50000)throw Error('Inventario audiovisual inválido.');
+ const list=raw.map(normalizeMediaAsset);if(new Set(list.map(a=>a.name)).size!==list.length)throw Error('Original audiovisual duplicado.');
+ return list.sort((a,b)=>a.name.localeCompare(b.name));
+}
+export async function inspectNotebookResources(u,report,inventory=[]){
+ const current=await notebookSourceSnapshot(report),files=normalizeMediaInventory(inventory);
+ return normalizeNotebookResources(u.notebookResources).map(a=>{
+  const available=!a.media||files.some(f=>f.name===a.media.name&&f.sha256===a.media.sha256&&f.size===a.media.size);
+  const live=available&&!!current.basis&&a.basis===current.basis&&JSON.stringify(a.sources)===JSON.stringify(current.sources);
+  return {...a,available,current:live,approved:!!a.reviewedAt&&live};
+ });
+}
+export function notebookResourceHtml(resources){
+ const e=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ return '<!doctype html><html lang="es"><meta charset="utf-8"><title>Recursos audiovisuales de la unidad</title><body><h1>Recursos audiovisuales de la unidad</h1><p>Recursos complementarios revisados por el docente. Los archivos locales se reproducen sin conexión; los enlaces externos requieren acceso autorizado.</p>'+resources.filter(a=>a.approved).map(a=>'<article><h2>'+e(a.title)+'</h2><p>'+e(notebookFormats[a.kind].label)+' · '+e(a.purpose)+'</p>'+(a.media?'<'+(a.media.name.endsWith('.mp4')?'video':'audio')+' controls preload="none" style="max-width:100%" src="'+e(a.media.name)+'"></'+(a.media.name.endsWith('.mp4')?'video':'audio')+'><p><a href="'+e(a.media.name)+'" download>Descargar archivo</a></p>':'<p><a href="'+e(a.url)+'" rel="noopener noreferrer">Abrir recurso</a></p>')+'</article>').join('')+'</body></html>';
+}
 export async function inspectProduction(m,u,validateEditorial){
  const p=normalizeProduction(u.production),selected=definitions.filter(d=>(u.selected||[]).includes(d.resource));
  const rules=normalizeAuditRules(u.auditRules);
- const context=[pick(m,moduleFields),pick(u,unitFields)];if(u.curriculum||rules.length)context.push({curriculum:u.curriculum??null,auditRules:rules});
+ const context=[pick(m,moduleFields),pick(u,unitFields)];if(m.visualProfile)context.push({visualProfile:m.visualProfile});if(m.learningProfile||u.learningProfile)context.push({learningProfile:effectiveLearningProfile(m,u)});if(Object.keys(u.visualVariants||{}).length)context.push({visualVariants:normalizeVisualVariants(u.visualVariants)});if(u.learningCount!=null)context.push({learningCount:Number(u.learningCount)});if(u.sessionPolicy||m.sessionPolicy)context.push({sessionPolicy:normalizeSessionPolicy(u.sessionPolicy||m.sessionPolicy)});if(u.curriculum||rules.length)context.push({curriculum:u.curriculum??null,auditRules:rules});
  const base=await hash(context);
  const contextReady=!!String(m.module||'').trim()&&!!String(u.unit||'').trim()&&!!String(m.sources||'').trim()&&!!String(u.ra||'').trim()&&!!String(u.ce||'').trim()&&!!String(u.contents||'').trim();
  const contextApproved=contextReady&&p.contextReview===base;
@@ -84,17 +148,25 @@ export async function inspectProduction(m,u,validateEditorial){
   const compatible=options.filter(r=>{try{validateSelected(d,r,m,u,validateEditorial);return true}catch{return false}}).map(r=>r.id);
   let record=null,error='';
   try{record=validateSelected(d,chosen,m,u,validateEditorial)}catch(e){error=e.message||String(e)}
-  const deps=[...new Set(['unit_plan',...d.deps])].filter(k=>k!==d.id&&selected.some(s=>s.id===k));
+  const dual=d.id==='portfolio'&&u.learningCount!=null;
+  const deps=[...new Set(['unit_plan',...d.deps,...(dual?['practice']:[])])].filter(k=>k!==d.id&&selected.some(s=>s.id===k));
+  let learning=null,learningError='';
+  if(dual){
+   const practice=tasks.find(t=>t.id==='practice');
+   if(!practice)learningError='Selecciona la práctica HTML formativa para el portafolio.';
+   else if(!practice.record)learningError='Selecciona la versión formativa.';
+   else if(record){try{studentDocument(record.doc,record.id,practice.record.doc);learning=practice.record.doc;}catch(e){learningError=e.message||String(e);}}
+  }
   // Dependencies are earlier in the declared sequence.
   const upstream=deps.map(k=>tasks.find(t=>t.id===k));
-  const ready=contextApproved&&identityReady&&!error&&upstream.every(t=>t?.approved);
+  const ready=contextApproved&&identityReady&&!error&&!learningError&&upstream.every(t=>t?.approved);
   const stamp=record?await hash([base,d.id,record.id,record.doc,upstream.map(t=>t?.stamp||null)]):'';
   const approved=ready&&!!stamp&&p.reviews[d.id]===stamp;
   const status=approved?'revisado':!record?'pendiente':!ready?'bloqueado':p.reviews[d.id]?'desactualizado':'por revisar';
-  tasks.push({...d,options:options.map(r=>({id:r.id,title:r.doc.title,created:r.created})),compatible,record,stamp,approved,ready,status,error,deps});
+  tasks.push({...d,options:options.map(r=>({id:r.id,title:r.doc.title,created:r.created})),compatible,record,stamp,approved,ready,status,error:error||learningError,deps,...(learning?{learning}:{}),...(dual?{dual:true}: {}),...((u.sessionPolicy||m.sessionPolicy)?{sessionPolicy:normalizeSessionPolicy(u.sessionPolicy||m.sessionPolicy)}:{})});
  }
  const result={base,contextReady,contextApproved,identityReady,tasks,complete:selected.length>0&&contextApproved&&identityReady&&tasks.every(t=>t.approved)};
- result.audit=auditCoherence(result,m,u,rules);return result;
+ result.notebookResources=await inspectNotebookResources(u,result,m.mediaInventory);result.audit=auditCoherence(result,m,u,rules);return result;
 }
 export function packageTasks(report,audience){
  if(!['alumnado','profesorado'].includes(audience))throw Error('Destinatario inválido');
@@ -102,7 +174,7 @@ export function packageTasks(report,audience){
  if(report.audit?.errors)throw Error('Auditoría de coherencia: resuelve los errores antes de exportar.');
  return report.tasks.filter(t=>t.audience===audience||t.audience==='both'||(audience==='profesorado'&&['practice','scorm'].includes(t.id)));
 }
-export async function buildProductionZip(report,audience,generate){
+export async function buildProductionZip(report,audience,generate,loadMedia=null){
  const tasks=packageTasks(report,audience),zip=new JSZip(),entries=[],seen=new Set();let total=0;
  for(const t of tasks){
   const files=await generate(t,audience);
@@ -117,6 +189,19 @@ export async function buildProductionZip(report,audience,generate){
   }
  }
  if(!entries.length)throw Error('No hay materiales seleccionados para este destinatario.');
+ const av=(report.notebookResources||[]).filter(a=>a.approved);
+ if(av.length){
+  for(const a of av.filter(x=>x.media)){
+   const f=normalizeMediaAsset(a.media),file='audiovisuales/'+f.name;
+   if(seen.has(file))continue;
+   if(!loadMedia)throw Error('Se requiere recuperar los archivos audiovisuales locales para exportar.');
+   if(total+f.size>48*1024*1024)throw Error('Paquete superior a 48 MiB con audiovisuales. Exporta los originales por separado.');
+   const bytes=await loadMedia(f);
+   if(!(bytes instanceof Uint8Array)||bytes.byteLength!==f.size||Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')!==f.sha256)throw Error('Original audiovisual modificado o incompleto.');
+   total+=bytes.byteLength;seen.add(file);zip.file(file,bytes,{compression:'STORE'});entries.push({file,resource:'audiovisuales',version:a.id,bytes:bytes.byteLength,sha256:f.sha256});
+  }
+  const file='audiovisuales/recursos.html',bytes=new TextEncoder().encode(notebookResourceHtml(av));total+=bytes.byteLength;zip.file(file,bytes);entries.push({file,resource:'audiovisuales',version:'recursos-revisados',bytes:bytes.byteLength});
+ }
  zip.file('MANIFIESTO.json',JSON.stringify({schema:'fp360.production.package.v1',audience,entries,visualReview:'pendiente de comprobar archivos exportados',warning:'Revisión docente de los archivos finales obligatoria.'},null,2));
  zip.file('LEEME.txt','Motor Editorial FP360 — '+audience.toUpperCase()+'\nMateriales para revisión final. Comprueba visualmente PDF, DOCX, PPTX e infografías; realiza un piloto de HTML/SCORM. Las prácticas formativas incluyen soluciones accesibles en el código. Los portafolios no autentican autoría. Los exámenes individualizados se generan en su taller. No se incluyen entregas ni calificaciones de alumnos.\n');
  const bytes=await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'});
@@ -137,9 +222,9 @@ export async function renderProductionTask(t,aud,config,images,motors,{draft=fal
    }
    if(t.source==='practice'){
     if(aud==='profesorado')return [file('maestro_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))];
-    const scorm=t.id==='scorm';return [file(scorm?'SCORM.zip':'practica.html',(await motors.FP360PRACTICE.generatePractice(d,id,images,{scorm,draft})).bytes)];
+    const scorm=t.id==='scorm';return [file(scorm?'SCORM.zip':'practica.html',(await motors.FP360PRACTICE.generatePractice(d,id,images,{scorm,draft,calculator:t.sessionPolicy?.calculator===true})).bytes)];
    }
-   if(t.source==='portfolio')return aud==='profesorado'?[file('maestro_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))]:[file('portafolio.html',motors.FP360PORTFOLIO.buildPortfolioHtml(d,id,images,draft))];
+   if(t.source==='portfolio')return aud==='profesorado'?[file('maestro_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))]:[file('portafolio.html',motors.FP360PORTFOLIO.buildPortfolioHtml(d,id,images,draft,t.learning||null,t.sessionPolicy||null))];
    if(t.source==='exam')return [file('banco_RESERVADO.json',JSON.stringify({version:id,doc:d},null,2))];
    if(t.source==='grade')return [file('reglas_RESERVADO.json',JSON.stringify({schema:'fp360.production.grade-rules.v1',...d},null,2))];
    throw Error('Material no admitido.');
@@ -200,6 +285,8 @@ function visibleTexts(t){
 }
 export function auditCoherence(report,m,u,rules=normalizeAuditRules(u.auditRules)){
  const findings=[],checks=[],push=(severity,code,task,detail)=>findings.push({severity,code,task,detail});
+ for(const issue of variantInventoryIssues(u.visualVariants,m.assetInventory))push('error','visual-variant-stale',null,issue);
+ if(u.learningCount!=null&&report.tasks.some(t=>t.id==='portfolio')){if(!Number.isInteger(Number(u.learningCount))||Number(u.learningCount)<1||Number(u.learningCount)>30)push('error','learning-count','portfolio','Cantidad de aprendizaje: 1–30.');if(!report.tasks.some(t=>t.id==='practice'))push('error','learning-missing','portfolio','Selecciona la práctica HTML formativa.');const p=report.tasks.find(t=>t.id==='portfolio');if(p.record&&report.tasks.find(t=>t.id==='practice')?.record&&!p.learning)push('error','learning-mismatch','portfolio',p.error||'Fases incompatibles.');}
  let expected=null;
  if(u.curriculum){try{expected=confirmedCurriculum(m,u);checks.push('Ficha curricular estructurada vigente.')}catch(e){push('error','curriculum-stale',null,'Ficha curricular desactualizada: vuelve a confirmarla.');}}
  else push('warning','curriculum-legacy',null,'Sin ficha estructurada; solo se comprueban referencias literales del contexto anterior.');
@@ -269,9 +356,9 @@ export async function inspectModuleProduction(m,validateEditorial){
  return reports;
 }
 export function moduleProductionStamp(reports){
- return JSON.stringify(reports.map(({id,report:r})=>[id,r.base,r.complete,r.audit.errors,r.tasks.map(t=>[t.id,t.stamp,t.approved])]));
+ return JSON.stringify(reports.map(({id,report:r})=>[id,r.base,r.complete,r.audit.errors,r.tasks.map(t=>[t.id,t.stamp,t.approved]),r.notebookResources||[]]));
 }
-export async function buildModuleZip(reports,audience,generate,programmingReport=null){
+export async function buildModuleZip(reports,audience,generate,programmingReport=null,loadMedia=null){
  if(!['alumnado','profesorado'].includes(audience))throw Error('Destinatario inválido');
  if(!Array.isArray(reports)||!reports.length)throw Error('Módulo sin unidades.');
  const seen=new Set(),plans=[];
@@ -285,7 +372,7 @@ export async function buildModuleZip(reports,audience,generate,programmingReport
  const zip=new JSZip(),units=[];let total=0;
  for(const {x,tasks} of plans){
   if(!tasks.length){units.push({id:x.id,unit:x.unit,file:null,entries:[]});continue;}
-  const pack=await buildProductionZip(x.report,audience,(t,aud)=>generate(x,t,aud));
+  const pack=await buildProductionZip(x.report,audience,(t,aud)=>generate(x,t,aud),loadMedia);
   total+=pack.bytes.byteLength;
   if(total>48*1024*1024)throw Error('Módulo superior a 48 MiB. Exporta las unidades por separado.');
   const file='unidades/'+String(units.length+1).padStart(3,'0')+'_'+x.id+'.zip';
@@ -459,7 +546,7 @@ export function automaticSettings(u,task,settings){
  const count=(value,max,label)=>{const n=Number(value);if(!Number.isInteger(n)||n<1||n>max)throw Error('Cantidad no válida de '+label+' en '+u.unit);return n};
  if(task.source==='portfolio')return {count:count(u.activityCount,200,'actividades'),minimum:settings.minimum};
  if(task.source==='exam')return {count:count(u.questionCount,1500,'preguntas'),quota:settings.quota,attempts:settings.attempts,minutes:settings.minutes,penalty:settings.penalty,passPercent:settings.passPercent,noRepeat:settings.noRepeat};
- if(task.source==='practice')return {count:Math.min(count(u.activityCount,200,'actividades'),30)};
+ if(task.source==='practice')return {count:u.learningCount!=null?count(u.learningCount,30,'actividades formativas'):Math.min(count(u.activityCount,200,'actividades'),30)};
  return {};
 }
 export async function preflightAutomatic(m,validateEditorial,settings){
@@ -565,6 +652,8 @@ export async function draftModuleReports(m,validateEditorial){
 }
 export async function buildAutomaticDraftZip(m,validateEditorial,generate,record=m.catalogue?.record||null){
  const reports=await draftModuleReports(m,validateEditorial),zip=new JSZip(),packages=[];
+ // A provisional composition must not distribute local audiovisual originals.
+ for(const x of reports)x.report.notebookResources=[];
  let size=0;
  for(const audience of ['alumnado','profesorado']){
   if(!reports.some(x=>packageTasks(x.report,audience).length))continue;
@@ -663,9 +752,9 @@ export function forkModuleEdition(source,options,newId){
  const m=structuredClone(source),seen=new Set([source.id,...source.units.map(u=>u.id),...source.units.flatMap(u=>editionMaterialFields.flatMap(k=>(u[k]||[]).map(r=>r.id)))]);
  const fresh=()=>{const id=newId();if(!validId(id)||id.length>60||seen.has(id))throw Error('Identificador nuevo inválido.');seen.add(id);return id;};
  m.id=fresh();m.edition=edition;m.approved=false;
- if(!options.originals){m.assetInventory='';m.identity='ask';m.assets='';}
+ if(!options.originals){m.assetInventory='';m.identity='ask';m.assets='';delete m.programmingVariants;delete m.mediaInventory;}
  for(const u of m.units){
-  u.id=fresh();const ids=new Map();
+  u.id=fresh();if(!options.originals)delete u.visualVariants;delete u.notebookResources;const ids=new Map();
   for(const field of editionMaterialFields){
    u[field]=fields.includes(field)?(u[field]||[]).map(r=>{const id=fresh();ids.set(r.id,id);return {...r,id};}):[];
   }
@@ -836,14 +925,14 @@ export const programmingAiFields=[
  ['principles','Principios básicos de la programación'],['context','Influencia del entorno en la enseñanza-aprendizaje'],['methodPrinciples','Principios de la metodología'],['method','Estructura de la metodología'],['interdisciplinary','Interdisciplinariedad y coordinación'],['diversity','Atención a la diversidad e inclusión']
 ];
 export function normalizeProgramming(raw){
- if(raw==null)return {schema:'fp360.programming.v1',facts:{},narrative:{},narrativeBasis:'',provenance:null,review:'',legal:null,legalApproval:''};
+ if(raw==null)return {schema:'fp360.programming.v1',facts:{},narrative:{},narrativeBasis:'',provenance:null,review:'',legal:null,legalApproval:'',auditHistory:[]};
  if(raw.schema!=='fp360.programming.v1')throw Error('Modelo de programación no compatible.');
  const safe=(v,max)=>{if(typeof v!=='string'||v.length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v))throw Error('Texto de programación no válido.');return v.trim();};
  const fields=(v,allowed,max)=>{if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!allowed.some(([id])=>id===k)))throw Error('Campos de programación no admitidos.');return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,safe(x,max)]));};
  const facts=fields(raw.facts||{},programmingManualFields,16000),narrative=fields(raw.narrative||{},programmingAiFields,12000);
  const digest=x=>{if(typeof x!=='string'||(x&&!/^[a-f0-9]{64}$/.test(x)))throw Error('Huella de programación inválida.');return x;};
  let provenance=null;if(raw.provenance){const p=raw.provenance;if(!['manual','api','teacher'].includes(p.method))throw Error('Procedencia inválida.');provenance={method:p.method,provider:safe(p.provider||'',100),model:safe(p.model||'',100)};}
- return {schema:raw.schema,facts,narrative,narrativeBasis:digest(raw.narrativeBasis||''),provenance,review:digest(raw.review||''),legal:normalizeLegalSnapshot(raw.legal),legalApproval:digest(raw.legalApproval||'')};
+ return {schema:raw.schema,facts,narrative,narrativeBasis:digest(raw.narrativeBasis||''),provenance,review:digest(raw.review||''),legal:normalizeLegalSnapshot(raw.legal),legalApproval:digest(raw.legalApproval||''),auditHistory:normalizeProgrammingAuditHistory(raw.auditHistory)};
 }
 export function programmingContext(m,record){
  const p=normalizeProgramming(m.programming);
@@ -871,8 +960,34 @@ export function acceptProgrammingNarrative(raw,previous,basis,provenance){
  if(value?.schema!=='fp360.programming.narrative.v1'||Object.keys(value).length!==2||!value.sections||Object.keys(value.sections).length!==programmingAiFields.length||programmingAiFields.some(([id])=>typeof value.sections[id]!=='string'||!value.sections[id].trim()))throw Error('La respuesta debe contener exactamente los seis apartados narrativos.');
  return normalizeProgramming({...normalizeProgramming(previous),narrative:value.sections,narrativeBasis:basis,provenance,review:''});
 }
+// Audit decisions are bound to an immutable input/result fingerprint. Errors cannot be waived.
+export function normalizeProgrammingAuditHistory(raw){
+ if(raw==null)return [];
+ if(!Array.isArray(raw)||raw.length>200)throw Error('Historial de auditoría inválido (máximo 200 rondas).');
+ const seen=new Set(),validText=(x,max)=>typeof x==='string'&&x.trim()&&x.length<=max;
+ return raw.map(r=>{
+  if(!r||!(/^[a-f0-9]{64}$/.test(r.basis))||seen.has(r.basis)||!Number.isFinite(Date.parse(r.at))||!Array.isArray(r.errors)||!Array.isArray(r.warnings)||r.errors.length>2000||r.warnings.length>2000||!r.errors.every(x=>validText(x,4000))||!r.warnings.every(x=>validText(x,4000))||new Set(r.warnings).size!==r.warnings.length||!Array.isArray(r.decisions)||r.decisions.length>r.warnings.length)throw Error('Ronda de auditoría inválida.');
+  seen.add(r.basis);const decided=new Set();
+  const decisions=r.decisions.map(d=>{
+   if(!d||!r.warnings.includes(d.warning)||decided.has(d.warning)||!validText(d.reason,2000)||!Number.isFinite(Date.parse(d.at)))throw Error('Justificación de auditoría inválida.');
+   decided.add(d.warning);return {warning:d.warning,reason:d.reason.trim(),at:d.at};
+  });
+  return {basis:r.basis,at:r.at,errors:[...r.errors],warnings:[...r.warnings],decisions};
+ });
+}
+export function recordProgrammingAudit(previous,report,at=new Date().toISOString()){
+ const p=normalizeProgramming(previous);
+ if(p.auditHistory.some(r=>r.basis===report.auditBasis))return p;
+ return normalizeProgramming({...p,review:'',auditHistory:[...p.auditHistory,{basis:report.auditBasis,at,errors:report.errors,warnings:report.warnings,decisions:[]}]});
+}
+export function decideProgrammingWarning(previous,report,warning,reason,at=new Date().toISOString()){
+ if(!report.warnings.includes(warning)||typeof reason!=='string'||!reason.trim()||reason.length>2000)throw Error('Solo se puede justificar un aviso actual con una razón concreta.');
+ const p=recordProgrammingAudit(previous,report,at);
+ return normalizeProgramming({...p,review:'',auditHistory:p.auditHistory.map(r=>r.basis!==report.auditBasis?r:{...r,decisions:[...r.decisions.filter(d=>d.warning!==warning),{warning,reason:reason.trim(),at}]})});
+}
 export async function inspectProgramming(m,record,validateEditorial){
  const p=normalizeProgramming(m.programming),ctx=programmingContext(m,record),basis=await hash(ctx),errors=[],warnings=[];
+ const programmingVariants=normalizeVisualVariants(m.programmingVariants,['cover']);errors.push(...variantInventoryIssues(programmingVariants,m.assetInventory,['cover']));
  for(const [id,label] of programmingManualFields)if(!p.facts[id])errors.push('Dato manual pendiente: '+label);
  if(!ctx.edition)errors.push('Curso académico pendiente.');
  if(!m.module||!m.code||!m.sources)errors.push('Identificación o fuente curricular pendiente.');
@@ -915,11 +1030,54 @@ export async function inspectProgramming(m,record,validateEditorial){
   if(!r.contextApproved)errors.push(u.unit+': contexto pendiente de revisión.');
   if(!r.identityReady)errors.push(u.unit+': identidad y originales pendientes de revisión.');
   for(const finding of r.audit.findings){const text=u.unit+' / '+(finding.task||'contexto')+': '+finding.detail;if(finding.severity==='error'||finding.severity==='pending')errors.push(text);else warnings.push(text);}
-  units.push({id:u.id,title:u.unit,hours:u.hours,curriculum:u.curriculum,contents:u.contents,scenario:u.scenario,materials:r.tasks.map(t=>({id:t.id,title:t.title,version:t.record?.id||'',stamp:t.stamp,approved:t.approved})),design:wanted.find(t=>t.id==='unit_plan')?.record?.doc||null,instruments:wanted.filter(t=>t.id!=='unit_plan').map(t=>({type:t.id,version:t.record?.id||'',title:t.record?.doc.title||'',approved:t.approved,stamp:t.stamp,policy:t.id==='exam'?t.record?.doc.policy||null:null,criteria:t.id==='exam'?t.record?.doc.criteria||[]:t.record?.doc.outcomes||[],items:t.id==='exam'?t.record?.doc.questions?.length??0:t.record?.doc.activities?.length??0}))});
+  units.push({id:u.id,title:u.unit,hours:u.hours,curriculum:u.curriculum,contents:u.contents,scenario:u.scenario,audiovisual:(r.notebookResources||[]).filter(a=>a.approved).map(({kind,title,url,purpose,sources,media})=>({kind,title,url,purpose,sources,...(media?{media}:{})})),materials:r.tasks.map(t=>({id:t.id,title:t.title,version:t.record?.id||'',stamp:t.stamp,approved:t.approved})),design:wanted.find(t=>t.id==='unit_plan')?.record?.doc||null,instruments:wanted.filter(t=>t.id!=='unit_plan').map(t=>({type:t.id,version:t.record?.id||'',title:t.record?.doc.title||'',approved:t.approved,stamp:t.stamp,policy:t.id==='exam'?t.record?.doc.policy||null:null,criteria:t.id==='exam'?t.record?.doc.criteria||[]:t.record?.doc.outcomes||[],items:t.id==='exam'?t.record?.doc.questions?.length??0:t.record?.doc.activities?.length??0}))});
  }
  warnings.push('La revisión estructural no certifica la vigencia legal ni la calidad pedagógica. Contraste docente e institucional obligatorio.');
- const stamp=await hash([ctx,p.narrative,p.narrativeBasis,units,errors,warnings]);
- return {schema:'fp360.programming.report.v1',context:ctx,narrative:p.narrative,units,errors:[...new Set(errors)],warnings:[...new Set(warnings)],stamp,approved:!errors.length&&p.review===stamp};
+ const uniqueErrors=[...new Set(errors)],uniqueWarnings=[...new Set(warnings)];
+ const auditBasis=await hash([ctx,p.narrative,p.narrativeBasis,units,uniqueErrors,uniqueWarnings,programmingVariants]);
+ const round=p.auditHistory.find(r=>r.basis===auditBasis&&JSON.stringify(r.errors)===JSON.stringify(uniqueErrors)&&JSON.stringify(r.warnings)===JSON.stringify(uniqueWarnings));
+ const decisions=round?.decisions||[],pendingWarnings=uniqueWarnings.filter(w=>!decisions.some(d=>d.warning===w));
+ const stamp=await hash([auditBasis,decisions]);
+ return {schema:'fp360.programming.report.v1',context:ctx,narrative:p.narrative,units,errors:uniqueErrors,warnings:uniqueWarnings,auditBasis,decisions,pendingWarnings,history:p.auditHistory,stamp,approved:!uniqueErrors.length&&!pendingWarnings.length&&p.review===stamp};
+}
+// The printable master is derived only from the reviewed report, never a new AI generation.
+export function programmingDocument(report){
+ if(report?.schema!=='fp360.programming.report.v1'||!report.approved||report.errors.length||!Array.isArray(report.pendingWarnings)||report.pendingWarnings.length)throw Error('Programación no validada: resuelve las incidencias y confirma la versión actual.');
+ const c=report.context,f=c.facts,n=report.narrative,sections=[];
+ const paragraph=text=>({kind:'paragraph',text:String(text??'')});
+ const table=(headers,rows)=>({kind:'table',headers,rows:rows.map(r=>r.map(x=>String(x??'')))});
+ const add=(title,...blocks)=>sections.push({title,criteria:[],blocks});
+ const sub=(title,value)=>[paragraph(title),paragraph(value)];
+ const titles=['1. Justificación teórica','2. Contextualización en el entorno de aprendizaje','3. Módulo profesional','4. Metodología','5. Evaluación','Anexo. Control de coherencia'];
+ add('Identificación e índice',paragraph(c.code+' | '+c.cycle+' | '+c.edition),paragraph(f.centre+' | '+f.teacher),paragraph('Versión revisada por el docente; no equivale a aprobación institucional.'),{kind:'list',items:titles});
+ add(titles[0],...sub('1.1 Marco normativo',f.law),paragraph('Fecha de contraste: '+f.lawDate),table(['Fuente oficial','Referencia','Huella SHA-256'],(c.legal?.sources||[]).map(x=>[x.title,x.url,x.digest])),...sub('1.2 Principios básicos',n.principles));
+ add(titles[1],...sub('2.1 Características del centro',f.studies),...sub('Proyecto educativo',f.project),...sub('2.2 Características del alumnado',f.group),...sub('2.3 Influencia del entorno',f.environment),paragraph(n.context));
+ add(titles[2],...sub('3.1 Datos identificativos',[c.family,c.cycle,c.code,c.module,c.year,f.hours+' horas',f.weekly].join(' | ')),...sub('3.2 Competencias y cualificaciones profesionales',f.competences),...sub('3.3 Objetivos del título y módulo',f.objectives),paragraph('3.4 Resultados de aprendizaje y criterios de evaluación'));
+ for(const r of c.official?.outcomes||[])add(r.id+' · '+r.text,table(['CE','Texto literal'],r.criteria.map(q=>[q.id,q.text])));
+ add('3.5 Contenidos',paragraph((c.official?.contents||[]).join('\n')));
+ add('3.6 Distribución y diseño de unidades didácticas',table(['Unidad','Horas','RA / CE'],report.units.map(u=>[u.title,u.hours,(u.curriculum?.outcomes||[]).map(r=>r.id+': '+r.criteria.map(q=>q.id).join(', ')).join('; ')])));
+ for(const u of report.units){
+  add(u.title,...sub('Contenidos',u.contents),...sub('Supuesto profesional',u.scenario));
+  for(const s of u.design?.sections||[])add(u.title+' / '+s.title,...structuredClone(s.blocks));
+  if(u.audiovisual?.length)add('Recursos audiovisuales · '+u.title,...u.audiovisual.map(a=>paragraph(a.title+' ('+notebookFormats[a.kind].label+') — '+a.purpose+'\n'+(a.media?'Archivo local: '+a.media.name:a.url))));
+ }
+ add(titles[3],...sub('4.1 Principios',n.methodPrinciples),...sub('4.2 Estructura',n.method),...sub('4.3 Interdisciplinariedad',n.interdisciplinary),...sub('4.4 Atención a la diversidad',n.diversity),...sub('4.5 Recursos y materiales',f.resources),...sub('4.6 Actividades complementarias',f.activities));
+ const rules=c.evaluation.rules,pct=x=>Number(x.toFixed(6)).toString(),instrument=k=>k==='exam'?'Prueba objetiva':'Portafolio';
+ add(titles[4],...sub('5.1 Sesiones',f.sessions),paragraph('5.2 Calificación: matriz real de evaluación'),table(['Regla','Valor'],[['Mínimo del módulo (%)',rules.moduleMin],['Mínimo por RA (%)',rules.raMin],['Mínimo por CE (%)',rules.ceMin],['Porcentaje de CE exigido (%)',rules.requiredCEPercent],['Exige todos los RA superados',rules.requireAllRA?'Sí':'No'],['Recuperación',rules.recovery==='best'?'Mejor resultado':'Último resultado']]));
+ for(const r of c.evaluation.outcomes)add('Ponderación '+r.id+' · '+pct(r.weight)+' % del módulo',table(['CE','Peso en RA (%)','Peso en módulo (%)','Unidad / instrumento / peso en CE (%)'],r.criteria.map(q=>[q.id,pct(q.weight),pct(r.weight*q.weight/100),q.slots.map(s=>s.unit+' / '+instrument(s.kind)+' / '+pct(s.weight)).join('; ')])));
+ for(const u of report.units)add('Instrumentos · '+u.title,table(['Instrumento','Versión','Elementos','Revisado'],u.instruments.map(i=>[i.type,i.version,i.items,i.approved?'Sí':'No'])),...u.instruments.filter(i=>i.policy).map(i=>paragraph('Política de la prueba: '+JSON.stringify(i.policy))));
+ add('5.3 a 5.7 Procedimientos de evaluación',...sub('5.3 Promoción',f.promotion),...sub('5.4 Acceso y plan de FEOE',f.feoe),...sub('5.5 Asistencia',f.attendance),...sub('5.6 Recuperación y 5.7 pruebas extraordinarias',f.extraordinary));
+ add(titles[5],paragraph('Sin errores estructurales detectados ni avisos pendientes.'),...report.decisions.map(d=>paragraph(d.warning+'\nJustificación docente: '+d.reason+'\nFecha: '+d.at)),paragraph('Huella de revisión: '+report.stamp));
+ return {title:'Programación didáctica',module:c.module,unit:c.edition,audience:'profesorado',sections};
+}
+export async function buildProgrammingPackage(report,config,images,motors){
+ const doc=programmingDocument(report);
+ const pdf=motors.FP360PDF.generatePdf(doc,config,images,{reviewedProgramming:true}),word=await motors.FP360DOCX.generateDocx(doc,config,images,{reviewedProgramming:true});
+ const zip=new JSZip(),files=[['PROGRAMACION_REVISADA.pdf',pdf.bytes],['PROGRAMACION_REVISADA.docx',word.bytes],['PROGRAMACION_REVISADA.html',programmingHtml(report)],['AUDITORIA_PROGRAMACION_RESERVADO.json',JSON.stringify(report,null,2)]];
+ const entries=[];for(const [name,data] of files){const bytes=typeof data==='string'?new TextEncoder().encode(data):new Uint8Array(data);if(!bytes.byteLength)throw Error('Archivo de programación vacío.');const digest=await globalThis.crypto.subtle.digest('SHA-256',bytes);entries.push({name,bytes:bytes.byteLength,sha256:Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')});zip.file(name,bytes);}
+ zip.file('MANIFIESTO.json',JSON.stringify({schema:'fp360.programming.package.v1',stamp:report.stamp,entries,visualReview:'pendiente de comprobar la composición final',institutionalApproval:false},null,2));
+ const bytes=await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'});if(bytes.byteLength>48*1024*1024)throw Error('Paquete de programación superior a 48 MiB.');
+ return {bytes,entries};
 }
 export function programmingHtml(report){
  const e=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -935,10 +1093,10 @@ export function programmingHtml(report){
  return '<!doctype html><html lang="es"><meta charset="utf-8"><title>Programación didáctica</title><style>body{font:11pt/1.5 system-ui,sans-serif;max-width:900px;margin:36px auto;padding:24px;color:#18364c}h1,h2,h3{break-after:avoid}h2{border-bottom:2px solid #007f83;margin-top:2em}table{width:100%;border-collapse:collapse;table-layout:fixed;margin:1em 0}td,th{border:1px solid #bacbd4;padding:8px;overflow-wrap:anywhere;vertical-align:top}th{background:#e8f1f3}tr{break-inside:avoid}@media print{body{margin:0;padding:0;max-width:none}@page{margin:20mm}}</style><body><h1>Programación didáctica · '+e(c.module)+'</h1>'+para(c.code+' · '+c.cycle+' · '+c.edition+' · '+f.centre+' · '+f.teacher)+para(report.approved?'Revisión docente registrada (no equivale a aprobación institucional).':'BORRADOR — pendiente de revisión docente')+
  section('1. Justificación teórica',sub('1.1 Marco normativo',f.law)+'<p>Contraste: '+e(f.lawDate)+'</p>'+table(['Fuente oficial consultada','Referencia','Huella del contenido'],(c.legal?.sources||[]).map(x=>[x.title,x.url,x.digest]))+sub('1.2 Principios básicos',n.principles))+
  section('2. Contextualización en el entorno de aprendizaje',sub('2.1 Características del centro',f.studies)+sub('Proyecto educativo',f.project)+sub('2.2 Características del alumnado',f.group)+sub('2.3 Influencia del entorno',f.environment)+para(n.context))+
- section('3. Módulo profesional',sub('3.1 Datos identificativos',c.family+' · '+c.cycle+' · '+c.code+' · '+c.module+' · '+c.year+' · '+f.hours+' horas · '+f.weekly)+sub('3.2 Competencias y cualificaciones profesionales',f.competences)+sub('3.3 Objetivos del título y módulo',f.objectives)+'<h3>3.4 Resultados de aprendizaje y criterios de evaluación</h3>'+table(['RA','Texto literal','CE','Texto literal'],(c.official?.outcomes||[]).flatMap(r=>r.criteria.map(q=>[r.id,r.text,q.id,q.text])))+'<h3>3.5 Contenidos</h3>'+para((c.official?.contents||[]).join('\n'))+'<h3>3.6 Distribución y diseño de unidades didácticas</h3>'+table(['Unidad','Horas','RA / CE'],report.units.map(u=>[u.title,u.hours,(u.curriculum?.outcomes||[]).map(r=>r.id+': '+r.criteria.map(q=>q.id).join(', ')).join('; ')]))+report.units.map(u=>'<h3>'+e(u.title)+'</h3>'+sub('Contenidos',u.contents)+sub('Supuesto profesional',u.scenario)+design(u.design)).join(''))+
+ section('3. Módulo profesional',sub('3.1 Datos identificativos',c.family+' · '+c.cycle+' · '+c.code+' · '+c.module+' · '+c.year+' · '+f.hours+' horas · '+f.weekly)+sub('3.2 Competencias y cualificaciones profesionales',f.competences)+sub('3.3 Objetivos del título y módulo',f.objectives)+'<h3>3.4 Resultados de aprendizaje y criterios de evaluación</h3>'+table(['RA','Texto literal','CE','Texto literal'],(c.official?.outcomes||[]).flatMap(r=>r.criteria.map(q=>[r.id,r.text,q.id,q.text])))+'<h3>3.5 Contenidos</h3>'+para((c.official?.contents||[]).join('\n'))+'<h3>3.6 Distribución y diseño de unidades didácticas</h3>'+table(['Unidad','Horas','RA / CE'],report.units.map(u=>[u.title,u.hours,(u.curriculum?.outcomes||[]).map(r=>r.id+': '+r.criteria.map(q=>q.id).join(', ')).join('; ')]))+report.units.map(u=>'<h3>'+e(u.title)+'</h3>'+sub('Contenidos',u.contents)+sub('Supuesto profesional',u.scenario)+design(u.design)+(u.audiovisual||[]).map(a=>sub('Recurso audiovisual · '+a.title,notebookFormats[a.kind].label+' · '+a.purpose+'\n'+(a.media?'Archivo local: '+a.media.name:a.url))).join('')).join('')),
  section('4. Metodología',sub('4.1 Principios',n.methodPrinciples)+sub('4.2 Estructura',n.method)+sub('4.3 Interdisciplinariedad',n.interdisciplinary)+sub('4.4 Atención a la diversidad',n.diversity)+sub('4.5 Recursos y materiales',f.resources)+sub('4.6 Actividades extraescolares y complementarias',f.activities))+
  section('5. Evaluación',sub('5.1 Sesiones',f.sessions)+'<h3>5.2 Calificación: matriz real de evaluación</h3>'+grading+report.units.map(u=>'<h4>'+e(u.title)+'</h4>'+table(['Instrumento','Versión','Elementos','Revisado'],u.instruments.map(i=>[i.type,i.version,i.items,i.approved?'Sí':'No']))+u.instruments.filter(i=>i.policy).map(i=>para('Política de la prueba: '+JSON.stringify(i.policy))).join('')).join('')+sub('5.3 Promoción',f.promotion)+sub('5.4 Acceso y plan de FEOE',f.feoe)+sub('5.5 Asistencia',f.attendance)+sub('5.6 Recuperación y 5.7 pruebas extraordinarias',f.extraordinary))+
- section('Anexo. Control de coherencia',para(report.errors.length?report.errors.join('\n'):'Sin errores estructurales detectados.')+para(report.warnings.join('\n'))+para('Huella de revisión: '+report.stamp))+'</body></html>';
+ section('Anexo. Control de coherencia',para(report.errors.length?report.errors.join('\n'):'Sin errores estructurales detectados.')+para(report.warnings.join('\n'))+table(['Aviso revisado','Justificación docente','Fecha'],(report.decisions||[]).map(d=>[d.warning,d.reason,d.at]))+para('Avisos pendientes: '+(report.pendingWarnings||[]).length)+para('Huella de revisión: '+report.stamp))+'</body></html>';
 }
 
 

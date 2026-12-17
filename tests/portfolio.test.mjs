@@ -29,3 +29,20 @@ test('Rechaza entregas ajenas, incompletas o alteraciones de estructura',()=>{
  assert.throws(()=>assess(d,'p1',{...e,answers:e.answers.slice(1)}));
  assert.throws(()=>assess(d,'p1',{...e,answers:[{id:'a1',value:9},...e.answers.slice(1)]}));
 });
+
+test('Fases independientes: simulación mixta, pistas, soluciones formativas y evaluación reservada',async()=>{
+ const {validatePractice,rules}=await import('../editorial/practice.mjs');
+ const criteria=d.outcomes.flatMap(r=>r.criteria);
+ const q={id:'learn1',kind:'simulation',prompt:'Simulación formativa independiente',criteria:criteria.map(c=>c.id),hint:'Revisa los datos del documento',feedback:'Contrasta el cálculo y la decisión',fields:[{label:'Importe',answer:107,tolerance:0.01,unit:'EUR'},{kind:'choice',label:'Actuación',options:['Registrar','Archivar sin revisar'],correct:0}]};
+ const learning={schema:'fp360.practice.v1',module:d.module,unit:d.unit,title:'Aprendizaje',intro:'Practica sin nota',criteria,questions:[q]};
+ validatePractice(learning);const p=rules();
+ assert.equal(p.score([q],[['107',null]]).answered,0);
+ assert.equal(p.score([q],[['100',1]]).correct,0);
+ assert.equal(p.score([q],[['107',0]]).correct,1);
+ const pub=studentDocument(d,'p1',learning);
+ assert.equal(pub.lockAnswers,true);assert.equal(pub.learning.questions.length,1);
+ assert.ok(pub.activities.every(a=>!Object.hasOwn(a,'correct')&&!Object.hasOwn(a,'answer')&&!Object.hasOwn(a,'solution')));
+ assert.throws(()=>studentDocument(d,'p1',{...learning,questions:[{...q,prompt:d.activities[0].prompt}]}),/repetida/);
+ const html=buildPortfolioHtml(d,'p1',{},true,learning);assert.ok(!html.includes('SOLUCION_PRIVADA_123'));new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
+ const result=assess(d,'p1',e,{a3:{points:3,comment:'Justificación parcial'}});assert.equal(result.summary.percent,80);assert.equal(result.feedback.length,3);
+});
