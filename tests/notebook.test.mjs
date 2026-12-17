@@ -12,7 +12,7 @@ test('Solo fuentes didácticas seleccionadas y aprobadas, nunca maestros evaluab
   assert.match(r.prompt,/La factura/);assert.match(r.prompt,/juvenil, divertido y colorido/);
   assert.match(r.prompt,/IGIC/);assert.ok(!r.prompt.includes('version-exam'));assert.ok(!r.prompt.includes('version-solutions'));assert.ok(!r.prompt.includes('version-presentation'));
  }
- await assert.rejects(()=>notebookPrompt(m,u,{...report,tasks:[]},'video'),/Revisa primero/);
+ await assert.rejects(()=>notebookPrompt(m,u,{...report,tasks:[]},'video'),/Revisa y selecciona primero/);
 });
 test('Enlace pendiente, revisión vinculada a las fuentes y exclusión tras cambios',async()=>{
  const s=await notebookSourceSnapshot(report);
