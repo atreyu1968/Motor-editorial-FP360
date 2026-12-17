@@ -1,6 +1,9 @@
 import JSZip from 'jszip';
 
 export const SCHEMA='fp360.practice.v1';
+export const MAX_LEARNING_ACTIVITIES=200;
+export const MAX_LEARNING_BYTES=2*1024*1024;
+export const SCORM_STATE_LIMIT=4096;
 export function validatePractice(d){
  const fail=(p,m)=>{throw Error(p+': '+m)};
  const obj=(v,p,keys)=>{if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length!==keys.length||keys.some(k=>!Object.hasOwn(v,k)))fail(p,'campos no válidos')};
@@ -12,7 +15,7 @@ export function validatePractice(d){
  if(!Array.isArray(d.criteria)||d.criteria.length>120)fail('criteria','máximo 120 criterios');
  const ids=new Set();
  for(const c of d.criteria){obj(c,'CE',['id','text']);str(c.id,'CE.id',50);str(c.text,'CE.text',3000);if(ids.has(c.id))fail('CE','duplicado');ids.add(c.id)}
- if(!Array.isArray(d.questions)||d.questions.length<1||d.questions.length>30)fail('questions','de 1 a 30 actividades');
+ if(!Array.isArray(d.questions)||d.questions.length<1||d.questions.length>MAX_LEARNING_ACTIVITIES)fail('questions','de 1 a 200 actividades');
  const qids=new Set();
  for(const q of d.questions){
   const k=q?.kind;
@@ -38,11 +41,11 @@ export function validatePractice(d){
    str(q.unit,'unidad de medida',80,true);
   }
  }
- if(new TextEncoder().encode(JSON.stringify(d)).length>256*1024)fail('práctica','máximo 256 KiB');
+ if(new TextEncoder().encode(JSON.stringify(d)).length>MAX_LEARNING_BYTES)fail('práctica','máximo 2 MiB');
  return d;
 }
 export function parsePractice(s){
- if(typeof s!=='string'||s.length>512*1024||new TextEncoder().encode(s).length>512*1024)throw Error('Entrada demasiado grande');
+ if(typeof s!=='string'||s.length>4*1024*1024||new TextEncoder().encode(s).length>4*1024*1024)throw Error('Entrada demasiado grande');
  const t=s.trim(),f=t.match(/^\x60\x60\x60(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n\x60\x60\x60$/i);
  return validatePractice(JSON.parse(f?f[1]:t));
 }
@@ -225,18 +228,43 @@ export function buildHtml(doc,packageId,images={},options={}){
  if(!/^[A-Za-z0-9_-]{1,100}$/.test(packageId))throw Error('Identificador de paquete no válido');
  const a=images.roles||{},draft=!!options.draft,scorm=!!options.scorm;
  if(!draft&&(!a.header||!a.footer))throw Error('Se requieren cabecera y pie activos.');
+ if(scorm&&scormStateBound(doc.questions,packageId)>SCORM_STATE_LIMIT)throw Error('El estado SCORM supera 4096 caracteres; utiliza la exportación por bloques.');
  const css='*{box-sizing:border-box}body{margin:0;background:#edf2f5;color:#193548;font:16px/1.6 system-ui,Arial,sans-serif;overflow-wrap:anywhere}main{max-width:980px;margin:auto;padding:20px}header,footer{background:#103b62;color:white;padding:16px 24px}.band{display:block;width:100%;height:90px;object-fit:cover}h1,h2{line-height:1.25}h1{font-size:clamp(24px,4vw,36px)}h2{font-size:21px}.card{background:white;border:1px solid #cbd9df;border-radius:12px;padding:24px;margin:16px 0}.note{background:#e2f1f3;border-left:4px solid #008b98;padding:16px}.bad{background:#ffe5e5;color:#9b1c1c}button,input{font:inherit}button{background:#007f83;color:white;border:1px solid #007f83;border-radius:7px;padding:10px 15px;cursor:pointer;margin:4px}button:disabled{opacity:.55;cursor:not-allowed}input[type=text]{display:block;width:100%;max-width:400px;padding:10px;border:1px solid #819ba9;border-radius:5px}input[aria-invalid=true]{border:2px solid #b52d36}fieldset{border:1px solid #bdcbd3;padding:14px;min-width:0}fieldset label{display:block;padding:7px}button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #d6a43b;outline-offset:3px}p{white-space:pre-wrap}details{margin:12px 0}.bar{display:flex;flex-wrap:wrap;gap:6px}';
  const script='('+learnerRuntime.toString()+')('+jsonScript(doc)+','+jsonScript(packageId)+','+scorm+',('+rules.toString()+')());('+floatingCalculator.toString()+')('+JSON.stringify(options.calculator===true)+');';
  return '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; connect-src \'none\'; base-uri \'none\'; object-src \'none\'"><title>'+esc(doc.title)+'</title><style>'+css+'</style></head><body>'+graphic(a.header,'Cabecera del módulo')+'<header><div>FP360 · '+(draft?'BORRADOR PARA REVISIÓN · ':'REVISIÓN DOCENTE PENDIENTE · ')+'PRÁCTICA FORMATIVA</div><h1>'+esc(doc.title)+'</h1><p>'+esc(doc.module+' | '+doc.unit)+'</p></header><main><section class="card"><h2>Instrucciones</h2><p>'+esc(doc.intro)+'</p><p>Práctica de entrenamiento con respuestas visibles en el código. No es un examen seguro. '+(scorm?'El progreso se conserva en el LMS. La copia JSON puede incluir el identificador de estudiante y solo sirve como evidencia; no permite alterar el intento LMS.':'El progreso se guarda en este navegador; no uses un dispositivo compartido sin gestionar tus copias.')+'</p><p id="progress"></p><p id="score"></p></section><div id="questions"></div><section class="card"><h2>Guardar y salir</h2><p>Descarga y verifica la copia seleccionando el archivo real. Cualquier cambio invalida la verificación. Si finalizas, deberás verificar una nueva copia del estado final. El navegador o Moodle pueden permitir cierres externos; guarda siempre tu evidencia.</p><div class="bar"><button id="download">1. Descargar copia JSON</button><button id="verify">2. Verificar archivo descargado</button><button id="complete">Finalizar práctica</button><button id="close">3. Cerrar actividad</button><button id="restore">Recuperar copia (solo HTML)</button></div><input hidden type="file" id="verifyFile" accept=".json,application/json"><input hidden type="file" id="restoreFile" accept=".json,application/json"><p id="verifyStatus" aria-live="polite"></p><p id="status" class="note" role="status" aria-live="polite"></p></section></main>'+graphic(a.footer,'Pie del módulo')+'<footer>Motor Editorial FP360 · Uso formativo</footer><script>'+script+'</script></body></html>';
 }
+// Upper bound on serialized v1 state, including the worst JSON escaping of
+// a 40-character numeric input. Keep the legacy single-SCO path when it fits.
+export function scormStateBound(questions,pid){
+ const worst='\u0000'.repeat(40);
+ const value=q=>q.kind==='choice'?5:q.kind==='simulation'?q.fields.map(f=>f.kind==='choice'?5:worst):worst;
+ return JSON.stringify({v:1,p:pid,a:questions.map(value),done:false}).length;
+}
+export function splitLearningScorm(doc,packageId){
+ validatePractice(doc);
+ if(!/^[A-Za-z0-9_-]{1,100}$/.test(packageId))throw Error('Identificador de paquete no válido');
+ if(doc.questions.length<=30&&scormStateBound(doc.questions,packageId)<=SCORM_STATE_LIMIT)return [{id:packageId,doc,path:'index.html'}];
+ const chunks=[];let current=[];
+ // IDs are deterministic, with an explicit block suffix and room for up to 200 blocks.
+ const blockId=i=>packageId.slice(0,92)+'_s'+String(i+1).padStart(3,'0');
+ for(const q of doc.questions){
+  if(current.length&&(current.length>=30||scormStateBound([...current,q],blockId(chunks.length))>SCORM_STATE_LIMIT)){chunks.push(current);current=[];}
+  if(scormStateBound([q],blockId(chunks.length))>SCORM_STATE_LIMIT)throw Error('Actividad demasiado extensa para recuperación SCORM 1.2: '+q.id);
+  current.push(q);
+ }
+ if(current.length)chunks.push(current);
+ return chunks.map((questions,i)=>{const ids=new Set(questions.flatMap(q=>q.criteria));return {id:blockId(i),path:'bloque_'+String(i+1).padStart(3,'0')+'.html',doc:{...doc,title:doc.title.slice(0,215)+' · Bloque '+(i+1)+'/'+chunks.length,intro:('Bloque formativo '+(i+1)+' de '+chunks.length+'. Cada bloque conserva su propio progreso. Completa todos los bloques.\n'+doc.intro).slice(0,6000),criteria:doc.criteria.filter(c=>ids.has(c.id)),questions}};});
+}
 export async function generatePractice(doc,packageId,images={},options={}){
- const html=buildHtml(doc,packageId,images,options);
- if(new TextEncoder().encode(html).length>30*1024*1024)throw Error('HTML demasiado grande');
- if(!options.scorm)return {bytes:new TextEncoder().encode(html).buffer};
- const zip=new JSZip(),id='FP360_'+packageId;
- const manifest='<?xml version="1.0" encoding="UTF-8"?><manifest identifier="'+id+'" version="1.0" xmlns="http://www.imsproject.org/xsd/imscp_rootv1p1p2" xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_rootv1p2"><metadata><schema>ADL SCORM</schema><schemaversion>1.2</schemaversion></metadata><organizations default="ORG"><organization identifier="ORG"><title>'+esc(doc.title)+'</title><item identifier="ITEM" identifierref="RES"><title>'+esc(doc.title)+'</title></item></organization></organizations><resources><resource identifier="RES" type="webcontent" adlcp:scormtype="sco" href="index.html"><file href="index.html"/></resource></resources></manifest>';
- zip.file('imsmanifest.xml',manifest);zip.file('index.html',html);
- return {bytes:await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'})};
+ const checkHtml=(d,id)=>{const html=buildHtml(d,id,images,options);if(new TextEncoder().encode(html).length>30*1024*1024)throw Error('HTML demasiado grande');return html;};
+ if(!options.scorm)return {bytes:new TextEncoder().encode(checkHtml(doc,packageId)).buffer};
+ const blocks=splitLearningScorm(doc,packageId),zip=new JSZip(),id='FP360_'+packageId;
+ const items=blocks.map((b,i)=>'<item identifier="ITEM'+(blocks.length===1?'':i+1)+'" identifierref="RES'+(blocks.length===1?'':i+1)+'"><title>'+esc(b.doc.title)+'</title></item>').join('');
+ const resources=blocks.map((b,i)=>'<resource identifier="RES'+(blocks.length===1?'':i+1)+'" type="webcontent" adlcp:scormtype="sco" href="'+b.path+'"><file href="'+b.path+'"/></resource>').join('');
+ const manifest='<?xml version="1.0" encoding="UTF-8"?><manifest identifier="'+id+'" version="1.0" xmlns="http://www.imsproject.org/xsd/imscp_rootv1p1p2" xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_rootv1p2"><metadata><schema>ADL SCORM</schema><schemaversion>1.2</schemaversion></metadata><organizations default="ORG"><organization identifier="ORG"><title>'+esc(doc.title)+'</title>'+items+'</organization></organizations><resources>'+resources+'</resources></manifest>';
+ let total=0;zip.file('imsmanifest.xml',manifest);
+ for(const b of blocks){const html=checkHtml(b.doc,b.id);total+=new TextEncoder().encode(html).length;if(total>96*1024*1024)throw Error('SCORM demasiado grande sin comprimir; reduce el tamaño de las imágenes o separa la unidad.');zip.file(b.path,html);}
+ return {bytes:await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'}),blocks:blocks.length};
 }
 
 
@@ -266,4 +294,79 @@ export function floatingCalculator(enabled){
  const tip=document.createElement('small');tip.textContent='Redondea la respuesta final a dos decimales cuando proceda.';panel.append(tip);
  toggle.onclick=()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));};root.append(toggle,panel);document.body.append(root);
  return {close(){panel.hidden=true;toggle.setAttribute('aria-expanded','false');},setLocked(v){root.hidden=!!v;if(v){panel.hidden=true;toggle.setAttribute('aria-expanded','false');}}};
+}
+
+
+// H5P content-only packages deliberately reuse libraries already installed in
+// the teacher's Moodle. No executable files are copied from the supplied model.
+async function h5pProfile(template,allowed){
+ const bytes=template instanceof Uint8Array?template:new Uint8Array(template);
+ if(bytes.length<4||bytes.length>20*1024*1024||bytes[0]!==80||bytes[1]!==75)throw Error('Selecciona un H5P de referencia exportado de Moodle (máximo 20 MiB).');
+ const zip=await JSZip.loadAsync(bytes);
+ const f=zip.file('h5p.json');
+ if(!f||!Number.isInteger(f._data?.uncompressedSize)||f._data.uncompressedSize>64*1024)throw Error('Manifiesto H5P ausente o demasiado grande.');
+ const m=JSON.parse(await f.async('string'));
+ if(!allowed.includes(m.mainLibrary)||!Array.isArray(m.preloadedDependencies)||m.preloadedDependencies.length<1||m.preloadedDependencies.length>100)throw Error('La referencia debe ser un tipo H5P admitido.');
+ const seen=new Set(),deps=m.preloadedDependencies.map(d=>{
+  const n=String(d.machineName),a=Number(d.majorVersion),b=Number(d.minorVersion),key=n+' '+a+'.'+b;
+  if(!/^[A-Za-z][A-Za-z0-9.]{0,80}$/.test(n)||!Number.isInteger(a)||a<0||a>100||!Number.isInteger(b)||b<0||b>100||seen.has(n))throw Error('Dependencias H5P no válidas o repetidas.');
+  seen.add(n);return {machineName:n,majorVersion:a,minorVersion:b};
+ });
+ return {mainLibrary:m.mainLibrary,preloadedDependencies:deps,embedTypes:['iframe']};
+}
+export async function h5pSingleChoiceProfile(template){const p=await h5pProfile(template,['H5P.SingleChoiceSet']);if(!p.preloadedDependencies.some(d=>d.machineName==='H5P.SingleChoiceSet'&&d.majorVersion===1&&d.minorVersion===11))throw Error('Se requiere H5P.SingleChoiceSet 1.11.');return p;}
+export async function generateH5pPractice(doc,template,{acknowledge=false}={}){
+ validatePractice(doc);const profile=await h5pProfile(template,['H5P.SingleChoiceSet','H5P.QuestionSet']);
+ if(profile.mainLibrary==='H5P.QuestionSet')return generateH5pQuestionSet(doc,profile,acknowledge);
+ if(!profile.preloadedDependencies.some(d=>d.machineName==='H5P.SingleChoiceSet'&&d.majorVersion===1&&d.minorVersion===11))throw Error('Se requiere H5P.SingleChoiceSet 1.11.');
+ const accepted=doc.questions.filter(q=>q.kind==='choice'&&q.options.length<=4);
+ const excluded=doc.questions.filter(q=>!accepted.includes(q)).map(q=>({id:q.id,kind:q.kind,reason:q.kind==='choice'?'H5P Single Choice Set admite como máximo cuatro opciones.':'Esta modalidad requiere el motor FP360 o un tipo H5P diferente.'}));
+ if(!accepted.length)throw Error('No hay preguntas compatibles de elección única con 2–4 opciones.');
+ const issues=['Solo aprendizaje: H5P conserva sus propias reglas de intentos, puntuación y progreso. Las pistas y explicaciones individuales de FP360 no se trasladan en esta primera versión.','El paquete contiene solo contenido; requiere las dependencias ya instaladas en la plataforma de destino.','El banco original y las actividades excluidas permanecen intactos.'];
+ if(!acknowledge)throw Error('Confirma las limitaciones de H5P y las '+excluded.length+' actividades excluidas.');
+ const p=v=>'<p>'+esc(v).replace(/\r?\n/g,'<br>')+'</p>';
+ const choices=accepted.map(q=>({question:p(q.prompt),answers:[p(q.options[q.correct]),...q.options.filter((_,i)=>i!==q.correct).map(p)]}));
+ const manifest={...profile,title:doc.title.slice(0,200)+' · Repaso',language:'es',license:'U'};
+ const content={choices,overallFeedback:{overallFeedback:[{from:0,to:100,feedback:'Revisa los contenidos y vuelve a practicar las veces que necesites.'}]},behaviour:{autoContinue:false,enableRetry:true,enableSolutionsButton:true,soundEffectsEnabled:false}};
+ const zip=new JSZip();zip.file('h5p.json',JSON.stringify(manifest,null,2));zip.file('content/content.json',JSON.stringify(content,null,2));
+ return {bytes:await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'}),count:accepted.length,excluded,issues};
+}
+
+
+// H5P Question Set 1.21 / MultiChoice 1.16 / Blanks 1.14.
+// Versioned mappings; require a Moodle reference with the matching dependencies.
+// Exact numeric fields only: never silently replace a numeric tolerance with string matching.
+function h5pNumericAlternatives(answer,tolerance){
+ if(tolerance!==0||Math.abs(answer)>1e12||Math.abs(Math.round(answer*100)/100-answer)>1e-10)return null;
+ const n=Object.is(answer,-0)?0:answer,forms=new Set();
+ for(let digits=0;digits<=2;digits++){const v=n.toFixed(digits);if(Number(v)===n){forms.add(v);forms.add(v.replace('.',','));}}
+ return [...forms];
+}
+async function generateH5pQuestionSet(doc,profile,acknowledge){
+ const has=(machineName,minorVersion)=>profile.preloadedDependencies.some(d=>d.machineName===machineName&&d.majorVersion===1&&d.minorVersion===minorVersion);
+ if(!has('H5P.QuestionSet',21))throw Error('Se requiere H5P.QuestionSet 1.21.');
+ const choice=has('H5P.MultiChoice',16),blanks=has('H5P.Blanks',14);
+ if(!choice&&!blanks)throw Error('Incluye una pregunta MultiChoice 1.16 o Blanks 1.14 en el H5P de referencia.');
+ const p=v=>'<p>'+esc(v).replace(/\r?\n/g,'<br>')+'</p>',questions=[],excluded=[];
+ const feedback=v=>({overallFeedback:[{from:0,to:100,feedback:p(v)}]});
+ const makeChoice=(prompt,options,correct,hint,explanation)=>({library:'H5P.MultiChoice 1.16',params:{question:p(prompt),answers:options.map((v,i)=>({text:p(v),correct:i===correct,tipsAndFeedback:{tip:hint?p(hint):'',chosenFeedback:p(i===correct?'Correcto. '+explanation:'Revisa la respuesta.'),notChosenFeedback:''}})),overallFeedback:feedback(explanation),behaviour:{enableRetry:true,enableSolutionsButton:true,enableCheckButton:true,type:'single',singlePoint:true,randomAnswers:true,showScorePoints:false}},metadata:{contentType:'Multiple Choice',license:'U',title:'Elección única'}});
+ const makeNumber=(prompt,alternatives,unit,hint,explanation)=>({library:'H5P.Blanks 1.14',params:{text:p(prompt+' (máximo dos decimales; coma o punto)'+(unit?' · '+unit:'')),questions:['<p>Resultado: *'+alternatives.join('/')+'*</p>'],overallFeedback:feedback((hint?'Pista: '+hint+'\n':'')+explanation),behaviour:{enableRetry:true,allowRetryIfCorrect:true,enableSolutionsButton:true,enableCheckButton:true,caseSensitive:true,acceptSpellingErrors:false},showSolutions:'Mostrar solución',tryAgain:'Reintentar',checkAnswer:'Comprobar'},metadata:{contentType:'Fill in the Blanks',license:'U',title:'Resultado numérico exacto'}});
+ let count=0;const converted=[];
+ for(const q of doc.questions){
+  if(q.kind==='choice'&&choice){questions.push(makeChoice(q.prompt,q.options,q.correct,q.hint,q.feedback));count++;converted.push({id:q.id,parts:1});continue;}
+  if(q.kind==='number'&&blanks){const a=h5pNumericAlternatives(q.answer,q.tolerance);if(a){questions.push(makeNumber(q.prompt,a,q.unit,q.hint,q.feedback));count++;converted.push({id:q.id,parts:1});continue;}}
+  if(q.kind==='simulation'&&q.fields.every(f=>f.kind==='choice'?choice:blanks&&h5pNumericAlternatives(f.answer,f.tolerance))){
+   for(const f of q.fields){const prompt=q.prompt+'\n'+f.label;questions.push(f.kind==='choice'?makeChoice(prompt,f.options,f.correct,q.hint,q.feedback):makeNumber(prompt,h5pNumericAlternatives(f.answer,f.tolerance),f.unit,q.hint,q.feedback));}
+   count++;converted.push({id:q.id,parts:q.fields.length});continue;
+  }
+  excluded.push({id:q.id,kind:q.kind,reason:'Dependencia ausente, tolerancia numérica no nula o modalidad no trasladable sin alterar la corrección. Conserva la actividad en FP360.'});
+ }
+ if(!count)throw Error('No hay actividades compatibles con esta referencia.');
+ if(questions.length>200)throw Error('Más de 200 preguntas H5P tras descomponer simulaciones; divide el maestro o usa HTML.');
+ const issues=['Solo aprendizaje. El estado, los reintentos y la puntuación dependen de H5P.','Las respuestas numéricas son coincidencias textuales de variantes con coma o punto, sin tolerancia; no reproducen toda la validación numérica FP360.','Los simuladores compatibles se descomponen en campos independientes: no son simuladores completos ni evaluación conjunta.','El paquete contiene contenido, no bibliotecas ejecutables; requiere las dependencias instaladas.'];
+ if(!acknowledge)throw Error('Confirma las limitaciones H5P y las '+excluded.length+' actividades excluidas.');
+ const manifest={...profile,title:doc.title.slice(0,200)+' · Cuestionario formativo',language:'es',license:'U'};
+ const content={introPage:{showIntroPage:true,title:esc(doc.title),introduction:p(doc.intro),startButtonText:'Comenzar'},progressType:'textual',passPercentage:0,questions:questions.map(q=>({...q,subContentId:crypto.randomUUID()})),texts:{prevButton:'Anterior',nextButton:'Siguiente',finishButton:'Finalizar',textualProgress:'Pregunta @current de @total'},disableBackwardsNavigation:false,randomQuestions:false,endGame:{showResultPage:true,showSolutionButton:true,showRetryButton:true,message:'Resultados',solutionButtonText:'Mostrar soluciones',retryButtonText:'Reintentar',showAnimations:false},override:{checkButton:true,showSolutionButton:'on',retryButton:'on'}};
+ const zip=new JSZip();zip.file('h5p.json',JSON.stringify(manifest,null,2));zip.file('content/content.json',JSON.stringify(content,null,2));
+ return {bytes:await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'}),count,converted,questionCount:questions.length,excluded,issues};
 }
