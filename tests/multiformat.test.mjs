@@ -60,3 +60,27 @@ test('H5P: usa solo manifiesto de referencia, no arrastra código ni preguntas a
  assert.equal(content.choices.length,1);assert.ok(content.choices[0].answers[0].includes(practice.questions[0].options[practice.questions[0].correct]));
  assert.ok(!JSON.stringify(content).includes('ANTIGUO'));assert.equal(content.behaviour.enableRetry,true);
 });
+
+
+test('H5P Question Set mixto: decisiones, decimales equivalentes y simulación descompuesta sin perder el maestro',async()=>{
+ const ref=new JSZip();ref.file('h5p.json',JSON.stringify({mainLibrary:'H5P.QuestionSet',preloadedDependencies:[{machineName:'H5P.QuestionSet',majorVersion:1,minorVersion:21},{machineName:'H5P.MultiChoice',majorVersion:1,minorVersion:16},{machineName:'H5P.Blanks',majorVersion:1,minorVersion:14}]}));
+ const bytes=await ref.generateAsync({type:'arraybuffer'});
+ const number={...practice.questions[1],id:'exact',answer:84.5,tolerance:0};
+ const simulation={id:'sim',kind:'simulation',prompt:'Comprueba la factura',criteria:number.criteria,hint:'Revisa los datos',feedback:'Explicación',fields:[{kind:'choice',label:'Cuenta',options:['600','572'],correct:0},{label:'Importe',answer:84,tolerance:0,unit:'EUR'}]};
+ const d={...practice,questions:[practice.questions[0],number,simulation,{...number,id:'tol',tolerance:.01}]},before=JSON.stringify(d);
+ await assert.rejects(()=>generateH5pPractice(d,bytes),/Confirma/);
+ const out=await generateH5pPractice(d,bytes,{acknowledge:true});
+ assert.equal(out.count,3);assert.equal(out.questionCount,4);assert.deepEqual(out.excluded.map(x=>x.id),['tol']);
+ assert.equal(JSON.stringify(d),before);
+ const zip=await JSZip.loadAsync(out.bytes),c=JSON.parse(await zip.file('content/content.json').async('string'));
+ assert.equal(c.questions.length,4);assert.equal(new Set(c.questions.map(q=>q.subContentId)).size,4);
+ assert.equal(c.questions[0].library,'H5P.MultiChoice 1.16');
+ assert.equal(c.questions[1].library,'H5P.Blanks 1.14');
+ assert.match(c.questions[1].params.questions[0],/84\.5\/84,5\/84\.50\/84,50/);
+ assert.match(c.questions[3].params.questions[0],/84\/84\.0\/84,0\/84\.00\/84,00/);
+ assert.equal(c.override.retryButton,'on');
+ assert.equal(c.override.showSolutionButton,'on');
+ assert.ok(out.issues.some(x=>x.includes('no son simuladores completos')));
+ const incompatible=new JSZip();incompatible.file('h5p.json',JSON.stringify({mainLibrary:'H5P.QuestionSet',preloadedDependencies:[{machineName:'H5P.QuestionSet',majorVersion:1,minorVersion:20}]}));
+ const bad=await incompatible.generateAsync({type:'arraybuffer'});await assert.rejects(()=>generateH5pPractice(d,bad,{acknowledge:true}),/1.21/); 
+});
