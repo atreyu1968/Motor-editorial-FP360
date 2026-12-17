@@ -7,6 +7,27 @@ function text(v,max){if(typeof v!=='string'||!v.trim()||v.length>max||/[\u0000-\
 function id(v){if(typeof v!=='string'||!/^[A-Za-z0-9_.-]{1,60}$/.test(v))err('Identificador inválido');return v}
 function list(v,min,max){if(!Array.isArray(v)||v.length<min||v.length>max)err('Número de elementos inválido');return v}
 function num(v,min,max,integer=false){if(typeof v!=='number'||!Number.isFinite(v)||v<min||v>max||(integer&&!Number.isInteger(v)))err('Valor numérico fuera de límites');return v}
+export const objectiveKinds=Object.freeze({choice:'Elección única',boolean:'Verdadero/falso',multi:'Selección múltiple',number:'Cálculo o resultado numérico',order:'Ordenar pasos',matching:'Relacionar elementos',short:'Respuesta breve exacta'});
+const norm=v=>v.normalize('NFKC').trim().toLocaleLowerCase('es').replace(/\s+/g,' ');
+function uniqueTexts(v,min=2,max=12){list(v,min,max).forEach(x=>text(x,1000));if(new Set(v.map(norm)).size!==v.length)err('Elementos duplicados');}
+function indices(v,n,min,max,unique=true){list(v,min,max).forEach(i=>num(i,0,n-1,true));if(unique&&new Set(v).size!==v.length)err('Índices repetidos');}
+function validateQuestion(q){
+ const base=['id','ce','prompt'],k=q.kind||'choice',keys=own(q,'kind')?[...base,'kind']:base;
+ if(!own(objectiveKinds,k))err('Tipo objetivo no admitido');
+ if(k==='choice'||k==='boolean'){
+  exact(q,[...keys,'options','correct']);uniqueTexts(q.options,2,k==='boolean'?2:6);num(q.correct,0,q.options.length-1,true);
+ }else if(k==='multi'){
+  exact(q,[...keys,'options','correct']);uniqueTexts(q.options,3,8);indices(q.correct,q.options.length,2,q.options.length-1);
+ }else if(k==='number'){
+  exact(q,[...keys,'answer','tolerance','unit']);num(q.answer,-1e12,1e12);num(q.tolerance,0,1e12);if(typeof q.unit!=='string'||q.unit.length>80||/[\u0000-\u001f]/.test(q.unit))err('Unidad inválida');
+ }else if(k==='order'){
+  exact(q,[...keys,'options','correct']);uniqueTexts(q.options,3,10);indices(q.correct,q.options.length,q.options.length,q.options.length);
+ }else if(k==='matching'){
+  exact(q,[...keys,'left','right','correct']);uniqueTexts(q.left,2,10);uniqueTexts(q.right,q.left.length,q.left.length);indices(q.correct,q.right.length,q.left.length,q.left.length);
+ }else{
+  exact(q,[...keys,'accepted']);uniqueTexts(q.accepted,1,12);if(q.accepted.some(x=>x.length>250))err('Respuesta breve demasiado extensa');
+ }
+}
 export function validateBank(d){
  exact(d,['schema','module','unit','title','policy','criteria','questions']);
  if(d.schema!==SCHEMA)err('Versión no admitida');
@@ -18,11 +39,10 @@ export function validateBank(d){
  for(const c of list(d.criteria,1,120)){exact(c,['ra','id','text','perAttempt']);id(c.ra);id(c.id);text(c.text,3000);num(c.perAttempt,1,100,true);if(ce.has(c.id))err('CE duplicado');ce.add(c.id)}
  if(d.criteria.reduce((s,c)=>s+c.perAttempt,0)>200)err('Máximo 200 preguntas por intento');
  for(const q of list(d.questions,1,1500)){
-  exact(q,['id','ce','prompt','options','correct']);id(q.id);if(ids.has(q.id))err('Pregunta duplicada');ids.add(q.id);
+  validateQuestion(q);id(q.id);if(ids.has(q.id))err('Pregunta duplicada');ids.add(q.id);
   if(!ce.has(q.ce))err('CE desconocido');text(q.prompt,5000);
   const key=q.prompt.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');if(prompts.has(key))err('Enunciado duplicado');prompts.add(key);
-  list(q.options,2,6).forEach(v=>text(v,1000));if(new Set(q.options.map(v=>v.normalize('NFKC').trim().toLowerCase())).size!==q.options.length)err('Opciones duplicadas');
-  num(q.correct,0,q.options.length-1,true);
+
  }
  if(new TextEncoder().encode(JSON.stringify(d)).length>2*1024*1024)err('Banco superior a 2 MiB');
  return d;
@@ -51,18 +71,22 @@ export function assignExam(d,bankVersion,student,attempt,scope=''){
  }
  const ordered=shuffle(chosen,seed+'|order|'+attempt);
  const mapped=ordered.map(q=>{
+  const k=q.kind||'choice',base={id:q.id,ce:q.ce,kind:k==='boolean'?'choice':k,difficulty:'intermediate',prompt:q.prompt,points:1};
+  if(k==='number')return {...base,answer:q.answer,tolerance:q.tolerance,unit:q.unit};
+  if(k==='short')return {...base,accepted:[...q.accepted]};
+  if(k==='matching'){const order=shuffle(q.right.map((_,i)=>i),seed+'|options|'+attempt+'|'+q.id);return {...base,left:[...q.left],right:order.map(i=>q.right[i]),correct:q.correct.map(i=>order.indexOf(i))};}
   const order=shuffle(q.options.map((_,i)=>i),seed+'|options|'+attempt+'|'+q.id);
-  return {id:q.id,ce:q.ce,kind:'choice',difficulty:'intermediate',prompt:q.prompt,points:1,options:order.map(i=>q.options[i]),correct:order.indexOf(q.correct)};
+  return {...base,options:order.map(i=>q.options[i]),correct:Array.isArray(q.correct)?q.correct.map(i=>order.indexOf(i)):order.indexOf(q.correct)};
  });
  const fingerprint=JSON.stringify([bankVersion,student,scope,attempt,d.policy,mapped]);
  const version='exam-'+hash(fingerprint).toString(16).padStart(8,'0')+'-'+hash('FP360|'+fingerprint.split('').reverse().join('')).toString(16).padStart(8,'0');
- const pub={schema:'fp360.portfolio.student.v1',version,module:d.module,unit:d.unit,title:d.title+' · Intento '+attempt+(scope?' · Recuperación '+scope:''),assignedStudent:student,allowBlank:true,instructions:'Tiempo orientativo: '+d.policy.minutes+' minutos (control del docente). Acierto: +1; error: −'+d.policy.penalty+'; blanco: 0. Umbral: '+d.policy.passPercent+' %. No se muestra la nota ni las soluciones. Entrega el JSON finalizado.',activities:mapped.map(({correct,...q})=>q)};
+ const pub={schema:'fp360.portfolio.student.v1',version,module:d.module,unit:d.unit,title:d.title+' · Intento '+attempt+(scope?' · Recuperación '+scope:''),assignedStudent:student,allowBlank:true,instructions:'Tiempo orientativo: '+d.policy.minutes+' minutos (control del docente). Acierto: +1; error: −'+d.policy.penalty+'; blanco: 0. Umbral: '+d.policy.passPercent+' %. Cada actividad se corrige como una unidad completa, sin puntuación parcial. No se muestra la nota ni las soluciones. Entrega el JSON finalizado.',activities:mapped.map(({correct,answer,tolerance,accepted,...q})=>q)};
  return {version,bankVersion,student,attempt,scope,pub,questions:mapped};
 }
 export function gradeExam(d,bankVersion,student,attempt,scope,e){
  const a=assignExam(d,bankVersion,student,attempt,scope),R=evidenceRules();R.check(e,a.pub);
  if(e.student!==student||!e.finished)err('Entrega no finalizada o código incorrecto');
- const items=a.questions.map((q,i)=>{const v=e.answers[i].value,kind=v===null?'blank':v===q.correct?'correct':'wrong';return {id:q.id,ce:q.ce,result:kind,points:kind==='correct'?1:kind==='wrong'?-d.policy.penalty:0}});
+ const items=a.questions.map((q,i)=>{const v=e.answers[i].value,ok=v!==null&&(q.kind==='number'?Math.abs(R.number(v)-q.answer)<=q.tolerance+Number.EPSILON*Math.max(1,Math.abs(q.answer))*4:q.kind==='short'?q.accepted.some(x=>norm(x)===norm(v)):q.kind==='multi'?v.length===q.correct.length&&q.correct.every(x=>v.includes(x)):['order','matching'].includes(q.kind)?v.length===q.correct.length&&q.correct.every((x,j)=>v[j]===x):v===q.correct),kind=v===null?'blank':ok?'correct':'wrong';return {id:q.id,ce:q.ce,result:kind,points:kind==='correct'?1:kind==='wrong'?-d.policy.penalty:0}});
  function sum(rows){const correct=rows.filter(x=>x.result==='correct').length,wrong=rows.filter(x=>x.result==='wrong').length,blank=rows.length-correct-wrong,raw=correct-wrong*d.policy.penalty;
   const percent=rows.length?Math.round(10000*Math.max(0,raw)/rows.length)/100:null;
   return {count:rows.length,correct,wrong,blank,raw,percent,passed:percent===null?null:Math.max(0,raw)*100/rows.length+1e-10>=d.policy.passPercent}}
