@@ -114,6 +114,7 @@ fn asset_slot(role: &str,name: &str) -> R<String> {
     let doc=matches!(ext.as_str(),"pdf"|"docx"|"odt"|"pptx"|"txt"|"md"|"json"|"png"|"jpg"|"jpeg"|"webp");
     match role {
         "cover"|"header"|"footer"|"teacher" => if image {Ok(role.into())} else {Err("Selecciona PNG, JPG o WEBP.".into())},
+        "media" => if matches!(ext.as_str(),"mp3"|"mp4"|"m4a"|"wav") {Ok(format!("media:{}",name.to_lowercase()))} else {Err("Selecciona MP3, MP4, M4A o WAV.".into())},
         "wide"|"guide" => if doc {Ok(role.into())} else {Err("Formato de archivo no admitido.".into())},
         "curriculum"|"program"|"template"|"other" => if doc {Ok(format!("{}:{}",role,name.to_lowercase()))} else {Err("Formato de archivo no admitido.".into())},
         _=>Err("Tipo de activo no admitido.".into())
@@ -157,6 +158,43 @@ async fn import_asset(app:tauri::AppHandle,module_id:String,role:String)->R<Opti
     std::fs::File::open(file.path()).map_err(err)?.take((MAX_ASSET+1) as u64).read_to_end(&mut data).map_err(err)?;
     let mut c=connect(&app)?;check_module(&c,&module_id)?;
     add_original(&mut c,&module_id,&role,&name,&data).map(Some)
+}
+// Import with a unique, immutable resource prefix; never replace the active file
+// of a different unit merely because both downloads are named "overview.mp4".
+#[tauri::command]
+async fn import_media(app:tauri::AppHandle,module_id:String,resource_id:String,video:bool)->R<Option<Asset>>{
+    if resource_id.is_empty()||resource_id.len()>60||!resource_id.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'){return Err("Identificador audiovisual inválido.".into());}
+    let formats:&[&str]=if video{&["mp4"]}else{&["mp3","m4a","wav"]};
+    let Some(file)=rfd::AsyncFileDialog::new().add_filter("Recurso audiovisual",formats).pick_file().await else{return Ok(None)};
+    let ext=file.path().extension().and_then(|x|x.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !formats.contains(&ext.as_str()){return Err("Formato incompatible con el tipo de recurso.".into());}
+    let mut data=Vec::new();
+    std::fs::File::open(file.path()).map_err(err)?.take((MAX_ASSET+1) as u64).read_to_end(&mut data).map_err(err)?;
+    if data.is_empty()||data.len()>MAX_ASSET{return Err("Archivo vacío o superior a 20 MiB; usa un enlace o comprime el vídeo.".into());}
+    if !media_signature(&ext,&data){return Err("El contenido no coincide con un formato audiovisual admitido.".into());}
+    let name=format!("av-{}.{}",resource_id,ext);
+    let mut c=connect(&app)?;check_module(&c,&module_id)?;
+    if assets(&c,&module_id)?.iter().any(|a|a.role=="media"&&a.name==name){return Err("Ya existe ese identificador audiovisual.".into());}
+    add_original(&mut c,&module_id,"media",&name,&data)?;
+    assets(&c,&module_id)?.into_iter().find(|a|a.role=="media"&&a.name==name&&a.active).map(Some).ok_or("No se encontró el original incorporado.".into())
+}
+fn media_signature(ext:&str,data:&[u8])->bool{
+    match ext {
+        "mp4"|"m4a"=>data.len()>=12&&&data[4..8]==b"ftyp",
+        "mp3"=>data.starts_with(b"ID3")||(data.len()>=2&&data[0]==0xff&&data[1]&0xe0==0xe0),
+        "wav"=>data.len()>=12&&data.starts_with(b"RIFF")&&&data[8..12]==b"WAVE",
+        _=>false
+    }
+}
+#[tauri::command]
+fn read_media(app:tauri::AppHandle,module_id:String,asset_id:i64,sha256:String)->R<String>{
+    use base64::{Engine as _,engine::general_purpose::STANDARD};
+    let c=connect(&app)?;check_module(&c,&module_id)?;
+    let a=assets(&c,&module_id)?.into_iter().find(|a|a.id==asset_id&&a.role=="media"&&a.active&&a.sha256==sha256).ok_or("Original audiovisual no disponible o modificado.")?;
+    let (name,data)=original(&c,&module_id,a.id)?;
+    let ext=Path::new(&name).extension().and_then(|x|x.to_str()).unwrap_or("");
+    if data.len()>MAX_ASSET||!media_signature(ext,&data){return Err("Archivo audiovisual no válido.".into());}
+    Ok(STANDARD.encode(data))
 }
 #[tauri::command]
 fn set_asset_active(app:tauri::AppHandle,module_id:String,asset_id:i64,active:bool)->R<()>{
@@ -390,7 +428,7 @@ fn main() {
             fs2::FileExt::try_lock_exclusive(&lock).map_err(|_|std::io::Error::new(std::io::ErrorKind::AlreadyExists,"Motor Editorial FP360 ya está abierto. Cierra la otra instancia."))?;
             app.manage(lock);Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load_library,save_library,load_curriculum_library,save_curriculum_library,copy_text,open_provider,export_text,list_assets,import_asset,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook,export_production,api::api_generate,credentials::credential_status,credentials::credential_save,credentials::credential_delete,restore::inspect_restore,restore::apply_restore,restore::cancel_restore,restore::export_module,restore::apply_merge,restore::create_edition,restore::apply_edition_update,backup::auto_backup_status,backup::auto_backup_settings,backup::auto_backup_tick,encrypted::export_encrypted,legal::fetch_legal_source,native_smoke_enabled,native_smoke_finish])
+        .invoke_handler(tauri::generate_handler![load_library,save_library,load_curriculum_library,save_curriculum_library,copy_text,open_provider,export_text,list_assets,import_asset,import_media,read_media,set_asset_active,export_asset,backup_database,read_graphic,export_pdf,export_docx,export_pptx,export_infographics,export_practice,export_portfolio,export_exam,export_gradebook,export_production,api::api_generate,credentials::credential_status,credentials::credential_save,credentials::credential_delete,restore::inspect_restore,restore::apply_restore,restore::cancel_restore,restore::export_module,restore::apply_merge,restore::create_edition,restore::apply_edition_update,backup::auto_backup_status,backup::auto_backup_settings,backup::auto_backup_tick,encrypted::export_encrypted,legal::fetch_legal_source,native_smoke_enabled,native_smoke_finish])
         .run(tauri::generate_context!())
         .expect("Error al iniciar Motor Editorial FP360");
 }
