@@ -109,3 +109,54 @@ export function gradeExam(d,bankVersion,student,attempt,scope,e){
 export function buildExamHtml(d,bankVersion,student,attempt,scope,images={},draft=true,session=null){
  return buildStudentHtml(assignExam(d,bankVersion,student,attempt,scope).pub,images,draft,session);
 }
+
+
+// Moodle XML is a teacher-only interchange format, not a student resource.
+// Explicitly acknowledge grading differences; never silently change the FP360 master.
+const xml=v=>String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
+const node=(tag,value)=>'<'+tag+'>'+xml(value)+'</'+tag+'>';
+const plain=(tag,value)=>'<'+tag+' format="plain_text">'+node('text',value)+'</'+tag+'>';
+const fractions=[0,5,10,11.11111,12.5,14.28571,16.66667,20,25,30,33.33333,40,50,60,66.66667,70,75,80,83.33333,90,100];
+export function moodleXmlBank(d,version,{acknowledge=false}={}){
+ validateBank(d);id(version);
+ const issues=[],warn=(q,reason)=>issues.push({id:q.id,ce:q.ce,reason});
+ const negative=d.policy.penalty*100,match=fractions.find(x=>Math.abs(x-negative)<0.00001);
+ const category=s=>'<question type="category"><category>'+node('text',s)+'</category></question>';
+ const clean=s=>s.replace(/[\/\\]/g,'-').trim();
+ const prefix='$course$/top/FP360/'+clean(d.module)+'/'+clean(d.unit)+'/'+version;
+ const output=[];
+ const answer=(value,f,extra='')=>'<answer fraction="'+f+'" format="plain_text">'+node('text',value)+extra+'</answer>';
+ const pair=(a,b)=>'<subquestion format="plain_text">'+node('text',a)+'<answer>'+node('text',b)+'</answer></subquestion>';
+ for(const c of d.criteria){
+  const questions=d.questions.filter(q=>q.ce===c.id);if(!questions.length)continue;
+  output.push(category(prefix+'/'+c.ra+'/'+c.id));
+  for(const q of questions){
+   const k=q.kind||'choice';let type='multichoice',body='',prompt=q.prompt;
+   if(k==='choice'||k==='boolean'){
+    const f=match===undefined?0:-match;
+    if(match===undefined)warn(q,'Penalización no admitida en la escala habitual de fracciones de Moodle; se exporta error=0.');
+    body='<single>true</single><shuffleanswers>1</shuffleanswers><answernumbering>abc</answernumbering>'+q.options.map((o,i)=>answer(o,i===q.correct?100:f)).join('');
+   }else if(k==='multi'){
+    const n=q.correct.length,wrong=q.options.length-n;
+    body='<single>false</single><shuffleanswers>1</shuffleanswers><answernumbering>abc</answernumbering>'+q.options.map((o,i)=>answer(o,Number((q.correct.includes(i)?100/n:-100/wrong).toFixed(5)))).join('');
+    warn(q,'Selección múltiple: Moodle utiliza puntuación parcial por opción, no el todo-o-nada ni la penalización global FP360.');
+   }else if(k==='number'){
+    type='numerical';prompt+='\nIntroduce solo el número, máximo dos decimales'+(q.unit?' ('+q.unit+')':'')+'.';
+    body=answer(q.answer,100,node('tolerance',q.tolerance));warn(q,'Moodle aplica sus reglas de formato numérico; no se garantiza el límite de dos decimales ni la penalización global.');
+   }else if(k==='short'){
+    type='shortanswer';body='<usecase>0</usecase>'+q.accepted.map(x=>answer(x.replace(/\\/g,'\\\\').replace(/\*/g,'\\*'),100)).join('');
+    warn(q,'Respuesta breve: normalización propia de Moodle; sin penalización global por error.');
+   }else{
+    type='matching';let left,right;
+    if(k==='order'){left=q.correct.map((_,i)=>'Posición '+(i+1));right=q.correct.map(i=>q.options[i]);warn(q,'Ordenación convertida en emparejamiento de posiciones, con puntuación parcial.');}
+    else{left=q.left;right=q.correct.map(i=>q.right[i]);warn(q,'Emparejamiento: puntuación parcial, no todo-o-nada ni penalización global.');}
+    body='<shuffleanswers>true</shuffleanswers>'+left.map((x,i)=>pair(x,right[i])).join('');
+    if(left.length===2){let extra='Sin correspondencia';while(right.includes(extra))extra+=' (alternativa)';body+=pair('',extra);warn(q,'Se incorpora un distractor de emparejamiento para cumplir el mínimo de tres alternativas.');}
+   }
+   const name=version+' · '+c.ra+' · '+c.id+' · '+q.id;
+   output.push('<question type="'+type+'">'+plain('name',name)+plain('questiontext',prompt)+'<defaultgrade>1</defaultgrade><penalty>0</penalty><hidden>0</hidden>'+node('idnumber',version+'-'+q.id)+body+'<tags>'+[c.ra,c.id,'FP360:'+version].map(x=>'<tag>'+node('text',x)+'</tag>').join('')+'</tags></question>');
+  }
+ }
+ if(issues.length&&!acknowledge)throw Error('La exportación requiere aceptar '+issues.length+' diferencias de corrección. Revisa el informe de compatibilidad.');
+ return {xml:'<?xml version="1.0" encoding="UTF-8"?>\n<quiz>\n'+output.join('\n')+'\n</quiz>\n',issues,count:d.questions.length,policy:{...d.policy},notes:['Importar como banco reservado, no entregar al alumnado.','Configurar manualmente el cuestionario: cuotas por CE, tiempo, intentos, umbral y retroalimentación diferida.','Las fracciones negativas de elección única requieren retroalimentación diferida; Moodle puede limitar la nota final.','No garantiza no repetición entre intentos, supervisión FP360, evidencias ni calificación por RA/CE.','Validar en Moodle antes de uso evaluable.']};
+}
