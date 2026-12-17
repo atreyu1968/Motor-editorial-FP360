@@ -106,6 +106,6 @@ export function gradeExam(d,bankVersion,student,attempt,scope,e){
  const outcomes=[...new Set(criteria.map(c=>c.ra))].map(ra=>({ra,...sum(items.filter(i=>criteria.some(c=>c.ra===ra&&c.ce===i.ce)))}));
  return {schema:'fp360.exam.report.v1',bankVersion,version:a.version,student,attempt,scope,module:d.module,unit:d.unit,policy:d.policy,items,criteria,outcomes,summary:sum(items),status:'REVISIÓN DOCENTE PENDIENTE',warning:'El tiempo, intentos y autoría requieren supervisión. No es una calificación oficial ni aplica ponderaciones de programación.'};
 }
-export function buildExamHtml(d,bankVersion,student,attempt,scope,images={},draft=true){
- return buildStudentHtml(assignExam(d,bankVersion,student,attempt,scope).pub,images,draft);
+export function buildExamHtml(d,bankVersion,student,attempt,scope,images={},draft=true,session=null){
+ return buildStudentHtml(assignExam(d,bankVersion,student,attempt,scope).pub,images,draft,session);
 }
