@@ -21,6 +21,7 @@ jobs:
       - run: npm run build:editorial
       - run: npx playwright install --with-deps chromium
       - run: npm run audit:pilot
+      - run: node audit/run-supervision.mjs
   native-storage:
     runs-on: windows-latest
     steps:
