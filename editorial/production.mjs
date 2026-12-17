@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import {normalizeVisualVariants,variantInventoryIssues} from './visual.mjs';
+import {normalizeVisualVariants,variantInventoryIssues,effectiveLearningProfile} from './visual.mjs';
 import {validatePractice} from './practice.mjs';
 import {validatePortfolio,coverage} from './portfolio.mjs';
 import {validateBank,bankCoverage,assignExam,buildExamHtml} from './exam.mjs';
@@ -74,7 +74,7 @@ function validateSelected(d,r,m,u,validateEditorial){
 export async function inspectProduction(m,u,validateEditorial){
  const p=normalizeProduction(u.production),selected=definitions.filter(d=>(u.selected||[]).includes(d.resource));
  const rules=normalizeAuditRules(u.auditRules);
- const context=[pick(m,moduleFields),pick(u,unitFields)];if(m.visualProfile)context.push({visualProfile:m.visualProfile});if(Object.keys(u.visualVariants||{}).length)context.push({visualVariants:normalizeVisualVariants(u.visualVariants)});if(u.curriculum||rules.length)context.push({curriculum:u.curriculum??null,auditRules:rules});
+ const context=[pick(m,moduleFields),pick(u,unitFields)];if(m.visualProfile)context.push({visualProfile:m.visualProfile});if(m.learningProfile||u.learningProfile)context.push({learningProfile:effectiveLearningProfile(m,u)});if(Object.keys(u.visualVariants||{}).length)context.push({visualVariants:normalizeVisualVariants(u.visualVariants)});if(u.curriculum||rules.length)context.push({curriculum:u.curriculum??null,auditRules:rules});
  const base=await hash(context);
  const contextReady=!!String(m.module||'').trim()&&!!String(u.unit||'').trim()&&!!String(m.sources||'').trim()&&!!String(u.ra||'').trim()&&!!String(u.ce||'').trim()&&!!String(u.contents||'').trim();
  const contextApproved=contextReady&&p.contextReview===base;
