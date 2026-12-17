@@ -49,7 +49,7 @@ export function parsePractice(s){
 // This factory is serialized into the self-contained learner resource.
 export function rules(){
  function number(s){
-  if(typeof s!=='string'||s.length>40||!/^[-+]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(s.trim()))return null;
+  if(typeof s!=='string'||s.length>40||!/^[-+]?(?:\d+(?:[.,]\d{1,2})?|[.,]\d{1,2})$/.test(s.trim()))return null;
   const v=Number(s.trim().replace(',','.'));return Number.isFinite(v)&&Math.abs(v)<=1e12?v:null;
  }
  function valid(q,v){return v===null||(q.kind==='choice'?Number.isInteger(v)&&v>=0&&v<q.options.length:q.kind==='simulation'?Array.isArray(v)&&v.length===q.fields.length&&v.every((x,j)=>x===null||(q.fields[j].kind==='choice'?Number.isInteger(x)&&x>=0&&x<q.fields[j].options.length:number(x)!==null)):typeof v==='string'&&number(v)!==null)}
@@ -153,9 +153,9 @@ function learnerRuntime(doc,pid,scorm,R){
    }else if(q.kind==='simulation'){
     const values=Array.isArray(state.a[i])?[...state.a[i]]:q.fields.map(()=>null);
     const fs=el('fieldset');fs.append(el('legend','Simulador de documento o procedimiento'));
-    q.fields.forEach((f,j)=>{const label=el('label',f.label+(f.unit?' ('+f.unit+')':'')),input=el(f.kind==='choice'?'select':'input');if(f.kind==='choice'){const empty=el('option','Selecciona…');empty.value='';input.append(empty);f.options.forEach((o,k)=>{const opt=el('option',o);opt.value=String(k);input.append(opt);});input.value=values[j]??'';input.onchange=()=>{values[j]=input.value===''?null:Number(input.value);change(i,[...values]);};}else{input.type='text';input.inputMode='decimal';input.maxLength=40;input.value=values[j]??'';input.oninput=()=>{values[j]=R.number(input.value)===null?null:input.value;change(i,[...values]);};}label.append(input);fs.append(label);});card.append(fs);
+    q.fields.forEach((f,j)=>{const label=el('label',f.label+(f.unit?' ('+f.unit+')':'')),input=el(f.kind==='choice'?'select':'input');if(f.kind==='choice'){const empty=el('option','Selecciona…');empty.value='';input.append(empty);f.options.forEach((o,k)=>{const opt=el('option',o);opt.value=String(k);input.append(opt);});input.value=values[j]??'';input.onchange=()=>{values[j]=input.value===''?null:Number(input.value);change(i,[...values]);};}else{input.type='text';input.inputMode='decimal';input.title='Máximo dos decimales; coma o punto';input.addEventListener('input',()=>{input.value=input.value.replace(/\./g,',');});input.maxLength=40;input.value=values[j]??'';input.oninput=()=>{values[j]=R.number(input.value)===null?null:input.value;change(i,[...values]);};}label.append(input);fs.append(label);});card.append(fs);
    }else{
-    const label=el('label','Respuesta numérica'+(q.unit?' ('+q.unit+')':'')+'. Sin separadores de miles. '),input=el('input');input.type='text';input.inputMode='decimal';input.maxLength=40;input.value=state.a[i]??'';
+    const label=el('label','Respuesta numérica'+(q.unit?' ('+q.unit+')':'')+'. Máximo dos decimales; usa coma o punto, sin separadores de miles. '),input=el('input');input.type='text';input.inputMode='decimal';input.title='Máximo dos decimales; coma o punto';input.addEventListener('input',()=>{input.value=input.value.replace(/\./g,',');});input.maxLength=40;input.value=state.a[i]??'';
     input.addEventListener('input',()=>{const v=input.value;change(i,R.number(v)!==null?v:null);input.setAttribute('aria-invalid',String(v!==''&&R.number(v)===null))});label.append(input);card.append(label);
    }
    const hint=el('details');hint.append(el('summary','Pista'),el('p',q.hint||'Revisa los conceptos de la unidad.'));card.append(hint);
@@ -226,7 +226,7 @@ export function buildHtml(doc,packageId,images={},options={}){
  const a=images.roles||{},draft=!!options.draft,scorm=!!options.scorm;
  if(!draft&&(!a.header||!a.footer))throw Error('Se requieren cabecera y pie activos.');
  const css='*{box-sizing:border-box}body{margin:0;background:#edf2f5;color:#193548;font:16px/1.6 system-ui,Arial,sans-serif;overflow-wrap:anywhere}main{max-width:980px;margin:auto;padding:20px}header,footer{background:#103b62;color:white;padding:16px 24px}.band{display:block;width:100%;height:90px;object-fit:cover}h1,h2{line-height:1.25}h1{font-size:clamp(24px,4vw,36px)}h2{font-size:21px}.card{background:white;border:1px solid #cbd9df;border-radius:12px;padding:24px;margin:16px 0}.note{background:#e2f1f3;border-left:4px solid #008b98;padding:16px}.bad{background:#ffe5e5;color:#9b1c1c}button,input{font:inherit}button{background:#007f83;color:white;border:1px solid #007f83;border-radius:7px;padding:10px 15px;cursor:pointer;margin:4px}button:disabled{opacity:.55;cursor:not-allowed}input[type=text]{display:block;width:100%;max-width:400px;padding:10px;border:1px solid #819ba9;border-radius:5px}input[aria-invalid=true]{border:2px solid #b52d36}fieldset{border:1px solid #bdcbd3;padding:14px;min-width:0}fieldset label{display:block;padding:7px}button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #d6a43b;outline-offset:3px}p{white-space:pre-wrap}details{margin:12px 0}.bar{display:flex;flex-wrap:wrap;gap:6px}';
- const script='('+learnerRuntime.toString()+')('+jsonScript(doc)+','+jsonScript(packageId)+','+scorm+',('+rules.toString()+')());';
+ const script='('+learnerRuntime.toString()+')('+jsonScript(doc)+','+jsonScript(packageId)+','+scorm+',('+rules.toString()+')());('+floatingCalculator.toString()+')('+JSON.stringify(options.calculator===true)+');';
  return '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; connect-src \'none\'; base-uri \'none\'; object-src \'none\'"><title>'+esc(doc.title)+'</title><style>'+css+'</style></head><body>'+graphic(a.header,'Cabecera del módulo')+'<header><div>FP360 · '+(draft?'BORRADOR PARA REVISIÓN · ':'REVISIÓN DOCENTE PENDIENTE · ')+'PRÁCTICA FORMATIVA</div><h1>'+esc(doc.title)+'</h1><p>'+esc(doc.module+' | '+doc.unit)+'</p></header><main><section class="card"><h2>Instrucciones</h2><p>'+esc(doc.intro)+'</p><p>Práctica de entrenamiento con respuestas visibles en el código. No es un examen seguro. '+(scorm?'El progreso se conserva en el LMS. La copia JSON puede incluir el identificador de estudiante y solo sirve como evidencia; no permite alterar el intento LMS.':'El progreso se guarda en este navegador; no uses un dispositivo compartido sin gestionar tus copias.')+'</p><p id="progress"></p><p id="score"></p></section><div id="questions"></div><section class="card"><h2>Guardar y salir</h2><p>Descarga y verifica la copia seleccionando el archivo real. Cualquier cambio invalida la verificación. Si finalizas, deberás verificar una nueva copia del estado final. El navegador o Moodle pueden permitir cierres externos; guarda siempre tu evidencia.</p><div class="bar"><button id="download">1. Descargar copia JSON</button><button id="verify">2. Verificar archivo descargado</button><button id="complete">Finalizar práctica</button><button id="close">3. Cerrar actividad</button><button id="restore">Recuperar copia (solo HTML)</button></div><input hidden type="file" id="verifyFile" accept=".json,application/json"><input hidden type="file" id="restoreFile" accept=".json,application/json"><p id="verifyStatus" aria-live="polite"></p><p id="status" class="note" role="status" aria-live="polite"></p></section></main>'+graphic(a.footer,'Pie del módulo')+'<footer>Motor Editorial FP360 · Uso formativo</footer><script>'+script+'</script></body></html>';
 }
 export async function generatePractice(doc,packageId,images={},options={}){
@@ -237,4 +237,33 @@ export async function generatePractice(doc,packageId,images={},options={}){
  const manifest='<?xml version="1.0" encoding="UTF-8"?><manifest identifier="'+id+'" version="1.0" xmlns="http://www.imsproject.org/xsd/imscp_rootv1p1p2" xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_rootv1p2"><metadata><schema>ADL SCORM</schema><schemaversion>1.2</schemaversion></metadata><organizations default="ORG"><organization identifier="ORG"><title>'+esc(doc.title)+'</title><item identifier="ITEM" identifierref="RES"><title>'+esc(doc.title)+'</title></item></organization></organizations><resources><resource identifier="RES" type="webcontent" adlcp:scormtype="sco" href="index.html"><file href="index.html"/></resource></resources></manifest>';
  zip.file('imsmanifest.xml',manifest);zip.file('index.html',html);
  return {bytes:await zip.generateAsync({type:'arraybuffer',compression:'DEFLATE'})};
+}
+
+
+// Self-contained, four-operation calculator. No eval, clipboard or network.
+export function floatingCalculator(enabled){
+ if(!enabled)return;
+ const root=document.createElement('aside'),toggle=document.createElement('button'),panel=document.createElement('section'),display=document.createElement('output');
+ root.style.cssText='position:fixed;right:12px;bottom:12px;z-index:500;max-width:calc(100vw - 24px);';
+ toggle.type='button';toggle.textContent='Calculadora';toggle.setAttribute('aria-expanded','false');
+ panel.hidden=true;panel.style.cssText='background:#fff;color:#193548;border:2px solid #103b62;border-radius:12px;padding:8px;width:232px;box-shadow:0 6px 25px #0003;';
+ display.style.cssText='display:block;text-align:right;font-size:1.35rem;overflow-wrap:anywhere;padding:8px;background:#edf2f5;border-radius:5px;';
+ display.setAttribute('aria-live','polite');display.textContent='0';panel.append(display);
+ const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(4,1fr);gap:2px;';panel.append(grid);
+ let entry='0',saved=null,op='',replace=false;
+ const show=()=>{display.textContent=entry.replace('.',',');};
+ const calculate=()=>{if(saved===null||!op)return;const b=Number(entry),n=op==='+'?saved+b:op==='−'?saved-b:op==='×'?saved*b:b===0?NaN:saved/b;entry=Number.isFinite(n)&&Math.abs(n)<=1e12?String(Number(n.toFixed(10))):'Error';saved=null;op='';replace=true;};
+ const press=k=>{
+  if(k==='C'){entry='0';saved=null;op='';replace=false;}
+  else if(k==='⌫'){if(entry==='Error'||replace){entry='0';replace=false;}else entry=entry.slice(0,-1)||'0';}
+  else if(k==='±'){if(entry!=='Error')entry=String(-Number(entry));}
+  else if(k==='='){calculate();}
+  else if(['+','−','×','÷'].includes(k)){if(entry==='Error')return;if(!replace)calculate();if(entry==='Error'){show();return;}saved=Number(entry);op=k;replace=true;}
+  else{if(replace||entry==='Error'){entry='0';replace=false;}if(k===','){if(!entry.includes('.'))entry+='.';}else if(entry.length<16)entry=entry==='0'?k:entry+k;}
+  show();
+ };
+ for(const k of ['C','⌫','±','÷','7','8','9','×','4','5','6','−','1','2','3','+','0',',','=']){const b=document.createElement('button');b.type='button';b.textContent=k;b.style.cssText='margin:0;padding:8px 3px;min-width:0';b.onclick=()=>press(k);grid.append(b);}
+ const tip=document.createElement('small');tip.textContent='Redondea la respuesta final a dos decimales cuando proceda.';panel.append(tip);
+ toggle.onclick=()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));};root.append(toggle,panel);document.body.append(root);
+ return {close(){panel.hidden=true;toggle.setAttribute('aria-expanded','false');},setLocked(v){root.hidden=!!v;if(v){panel.hidden=true;toggle.setAttribute('aria-expanded','false');}}};
 }
