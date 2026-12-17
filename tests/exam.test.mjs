@@ -41,7 +41,7 @@ test('Siete modalidades objetivas, aleatorización, penalización y ausencia de 
  const mixed={...d,criteria:[{ra:'RA1',id:'CE1',text:'CE ficticio',perAttempt:7}],policy:{...d.policy,attempts:1,penalty:.5},questions};
  assert.equal(objectiveVariety(mixed).types,7);
  const a=assignExam(mixed,'mixed1','A01',1);
- const e={schema:'fp360.portfolio.evidence.v1',version:a.version,student:'A01',finished:true,answers:a.questions.map(q=>({id:q.id,value:q.kind==='number'?'84,005':q.kind==='short'?'  CUENTA 572 ':q.kind==='multi'?[...q.correct].reverse():q.correct})),updated:'2026-01-01T10:00:00Z'};
+ const e={schema:'fp360.portfolio.evidence.v1',version:a.version,student:'A01',finished:true,answers:a.questions.map(q=>({id:q.id,value:q.kind==='number'?'84,01':q.kind==='short'?'  CUENTA 572 ':q.kind==='multi'?[...q.correct].reverse():q.correct})),updated:'2026-01-01T10:00:00Z'};
  assert.equal(gradeExam(mixed,'mixed1','A01',1,'',e).summary.percent,100);
  e.answers.find(x=>x.id==='q4').value='83';
  e.answers.find(x=>x.id==='q3').value=null;
