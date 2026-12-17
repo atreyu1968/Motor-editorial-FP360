@@ -445,7 +445,7 @@ async function prExport(scorm){
   if(key!==edKey())throw Error('Proyecto modificado');
   const draft=!m.approved||m.identity==='ask'||!images.roles.header||!images.roles.footer||!items.some(a=>a.active&&a.role==='guide');
   if(draft&&!confirm('Identidad visual incompleta o no aprobada. ¿Generar borrador?'))return;
-  const result=await prMotor().generatePractice(d,r.id,images,{scorm,draft});
+  const result=await prMotor().generatePractice(d,r.id,images,{scorm,draft,calculator:(U().sessionPolicy||M().sessionPolicy)?.calculator===true});
   if(key!==edKey())throw Error('Proyecto modificado');
   if(native){const ok=await native('export_practice',{payload:bytesBase64(result.bytes),scorm,draft});prStatus(ok?'Archivo guardado. Revisa las actividades y realiza un piloto real antes de distribuir.':'Exportación cancelada.')}
   else{download('FP360_practica.'+(scorm?'zip':'html'),result.bytes,scorm?'application/zip':'text/html;charset=utf-8');prStatus('Archivo generado para revisión.')}
