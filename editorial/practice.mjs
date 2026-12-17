@@ -17,7 +17,7 @@ export function validatePractice(d){
  for(const q of d.questions){
   const k=q?.kind;
   const fields=['id','kind','prompt','criteria','hint','feedback'];
-  if(k==='choice')fields.push('options','correct');else if(k==='number')fields.push('answer','tolerance','unit');else fail('question','tipo no admitido');
+  if(k==='choice')fields.push('options','correct');else if(k==='number')fields.push('answer','tolerance','unit');else if(k==='simulation')fields.push('fields');else fail('question','tipo no admitido');
   obj(q,'question',fields);str(q.id,'id',50);if(!/^[A-Za-z0-9_-]+$/.test(q.id)||qids.has(q.id))fail('id','identificador inválido o repetido');qids.add(q.id);
   str(q.prompt,'prompt',5000);str(q.hint,'hint',1500,true);str(q.feedback,'feedback',2000);
   if(!Array.isArray(q.criteria)||q.criteria.length>120||new Set(q.criteria).size!==q.criteria.length||q.criteria.some(id=>!ids.has(id)))fail('criteria','referencia desconocida o duplicada');
@@ -25,6 +25,10 @@ export function validatePractice(d){
    if(!Array.isArray(q.options)||q.options.length<2||q.options.length>6)fail('options','de 2 a 6 opciones');
    q.options.forEach(x=>str(x,'option',1000));if(new Set(q.options.map(x=>x.trim().toLowerCase())).size!==q.options.length)fail('options','opciones duplicadas');
    if(!Number.isInteger(q.correct)||q.correct<0||q.correct>=q.options.length)fail('correct','índice incorrecto');
+  }else if(k==='simulation'){
+   if(!Array.isArray(q.fields)||q.fields.length<2||q.fields.length>12)fail('fields','de 2 a 12 campos');
+   const labels=new Set();
+   for(const f of q.fields){obj(f,'campo',['label','answer','tolerance','unit']);str(f.label,'label',250);str(f.unit,'unit',80,true);if(labels.has(f.label.trim().toLowerCase()))fail('fields','etiquetas repetidas');labels.add(f.label.trim().toLowerCase());if(typeof f.answer!=='number'||!Number.isFinite(f.answer)||Math.abs(f.answer)>1e12||typeof f.tolerance!=='number'||!Number.isFinite(f.tolerance)||f.tolerance<0||f.tolerance>1e12)fail('fields','valor o tolerancia no válidos');}
   }else{
    if(typeof q.answer!=='number'||!Number.isFinite(q.answer)||Math.abs(q.answer)>1e12||typeof q.tolerance!=='number'||!Number.isFinite(q.tolerance)||q.tolerance<0||q.tolerance>1e12)fail('answer/tolerance','valores numéricos no válidos');
    str(q.unit,'unidad de medida',80,true);
@@ -44,17 +48,17 @@ export function rules(){
   if(typeof s!=='string'||s.length>40||!/^[-+]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(s.trim()))return null;
   const v=Number(s.trim().replace(',','.'));return Number.isFinite(v)&&Math.abs(v)<=1e12?v:null;
  }
- function valid(q,v){return v===null||(q.kind==='choice'?Number.isInteger(v)&&v>=0&&v<q.options.length:typeof v==='string'&&number(v)!==null)}
+ function valid(q,v){return v===null||(q.kind==='choice'?Number.isInteger(v)&&v>=0&&v<q.options.length:q.kind==='simulation'?Array.isArray(v)&&v.length===q.fields.length&&v.every(x=>x===null||number(x)!==null):typeof v==='string'&&number(v)!==null)}
  function score(questions,answers){
   let correct=0,answered=0;const items=[];
   for(let i=0;i<questions.length;i++){
-   const q=questions[i],v=answers[i],done=v!==null&&valid(q,v),ok=done&&(q.kind==='choice'?v===q.correct:Math.abs(number(v)-q.answer)<=q.tolerance+Number.EPSILON*Math.max(1,Math.abs(q.answer))*4);
+   const q=questions[i],v=answers[i],done=v!==null&&valid(q,v)&&(q.kind!=='simulation'||v.every(x=>x!==null)),within=(value,f)=>Math.abs(number(value)-f.answer)<=f.tolerance+Number.EPSILON*Math.max(1,Math.abs(f.answer))*4,ok=done&&(q.kind==='choice'?v===q.correct:q.kind==='simulation'?q.fields.every((f,j)=>within(v[j],f)):within(v,q));
    if(done)answered++;if(ok)correct++;items.push({done,ok});
   }
   return {correct,answered,total:questions.length,percent:Math.round(10000*correct/questions.length)/100,items};
  }
  function validateState(s,questions,pid){
-  if(!s||s.v!==1||s.p!==pid||Object.keys(s).length!==4||!Array.isArray(s.a)||s.a.length!==questions.length||s.a.some((v,i)=>!valid(questions[i],v))||typeof s.done!=='boolean'||(s.done&&s.a.some(v=>v===null)))throw Error('Estado incompatible o dañado');
+  if(!s||s.v!==1||s.p!==pid||Object.keys(s).length!==4||!Array.isArray(s.a)||s.a.length!==questions.length||s.a.some((v,i)=>!valid(questions[i],v))||typeof s.done!=='boolean'||(s.done&&score(questions,s.a).answered!==questions.length))throw Error('Estado incompatible o dañado');
   return {v:1,p:pid,a:[...s.a],done:s.done};
  }
  return {number,valid,score,validateState};
@@ -142,6 +146,10 @@ function learnerRuntime(doc,pid,scorm,R){
     const fs=el('fieldset');fs.append(el('legend','Selecciona una respuesta'));
     q.options.forEach((o,j)=>{const label=el('label'),input=el('input');input.type='radio';input.name='q'+i;input.checked=state.a[i]===j;input.addEventListener('change',()=>change(i,j));label.append(input,document.createTextNode(' '+o));fs.append(label)});
     card.append(fs);
+   }else if(q.kind==='simulation'){
+    const values=Array.isArray(state.a[i])?[...state.a[i]]:q.fields.map(()=>null);
+    const fs=el('fieldset');fs.append(el('legend','Simulador de documento o procedimiento'));
+    q.fields.forEach((f,j)=>{const label=el('label',f.label+(f.unit?' ('+f.unit+')':'')),input=el('input');input.type='text';input.inputMode='decimal';input.maxLength=40;input.value=values[j]??'';input.oninput=()=>{values[j]=R.number(input.value)===null?null:input.value;change(i,[...values]);};label.append(input);fs.append(label);});card.append(fs);
    }else{
     const label=el('label','Respuesta numérica'+(q.unit?' ('+q.unit+')':'')+'. Sin separadores de miles. '),input=el('input');input.type='text';input.inputMode='decimal';input.maxLength=40;input.value=state.a[i]??'';
     input.addEventListener('input',()=>{const v=input.value;change(i,R.number(v)!==null?v:null);input.setAttribute('aria-invalid',String(v!==''&&R.number(v)===null))});label.append(input);card.append(label);
