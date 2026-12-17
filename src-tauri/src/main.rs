@@ -431,6 +431,8 @@ async fn export_exam(name:String,content:String,kind:String)->R<bool>{
         "html" if name.starts_with("FP360_examen_exam-")&&name.ends_with(".html")&&name.len()<=120&&name.chars().all(|c|c.is_ascii_alphanumeric()||matches!(c,'_'|'-'|'.'))&&content.starts_with("<!doctype html>")=>"html",
         "master" if name=="FP360_banco_RESERVADO.json"=>{let _:serde_json::Value=serde_json::from_str(&content).map_err(err)?;"json"},
         "report" if name=="FP360_examen_informe_RESERVADO.json"=>{let _:serde_json::Value=serde_json::from_str(&content).map_err(err)?;"json"},
+        "moodle" if name=="FP360_banco_MOODLE_RESERVADO.xml"&&content.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<quiz>")&&content.ends_with("</quiz>\n")=>"xml",
+        "moodle-report" if name=="FP360_MOODLE_compatibilidad_RESERVADO.json"=>{let _:serde_json::Value=serde_json::from_str(&content).map_err(err)?;"json"},
         _=>return Err("Exportación no admitida.".into())
     };
     let Some(file)=rfd::AsyncFileDialog::new().set_file_name(&name).add_filter("FP360",&[ext]).save_file().await else{return Ok(false)};
