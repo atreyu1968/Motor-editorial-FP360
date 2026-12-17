@@ -21,3 +21,15 @@ jobs:
       - run: npm run build:editorial
       - run: npx playwright install --with-deps chromium
       - run: npm run audit:pilot
+  native-storage:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm install
+      - run: npm run build:editorial
+      - run: npm run tauri -- icon assets/icon.svg
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
