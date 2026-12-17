@@ -87,3 +87,26 @@ test('Conservación de reglas de coherencia en una biblioteca actualizada y rech
  run("delete U().auditRules;state=normalize(JSON.parse(JSON.stringify(state)))");assert.equal(run("U().auditRules.length"),0);
  assert.throws(()=>run("U().auditRules=[{task:'unknown',mode:'contains',label:'Fecha',literal:'10/03/2026'}];normalize(JSON.parse(JSON.stringify(state)))"));
 });
+
+
+test('Compatibilidad: biblioteca anterior conserva maestros, planes, versiones e identidad',async()=>{
+ const {pilot}=await import('../audit/pilot-fixture.mjs');
+ const [P,G,PR,PF,EX]=await Promise.all([import('../editorial/production.mjs'),import('../editorial/gradebook.mjs'),import('../editorial/practice.mjs'),import('../editorial/portfolio.mjs'),import('../editorial/exam.mjs')]);
+ const {m,u}=pilot(),legacy={version:1,modules:[m],mid:m.id,uid:u.id};
+ const cut=script.indexOf('for(const f of [...mFields,...uFields]){$(f).addEventListener');
+ const c=vm.createContext({TextEncoder,window:{FP360VISUAL,FP360GRADE:G,FP360PRODUCTION:P,FP360PRACTICE:PR,FP360PORTFOLIO:PF,FP360EXAM:EX},localStorage:{getItem:()=>JSON.stringify(legacy)},document:{getElementById:()=>({})}});
+ vm.runInContext(script.slice(0,cut),c);const run=s=>vm.runInContext(s,c);
+ assert.equal(run('browserLoadFailed'),false);
+ const restored=JSON.parse(run('JSON.stringify(state)')),unit=restored.modules[0].units[0];
+ for(const k of ['editorialDocs','practiceDocs','portfolioDocs','examDocs','production'])assert.deepEqual(unit[k],u[k]);
+ assert.deepEqual(restored.modules[0].gradeBook,m.gradeBook);
+ assert.equal(restored.mid,m.id);assert.equal(restored.uid,u.id);
+ assert.equal(run('JSON.stringify(normalize(JSON.parse(JSON.stringify(state))))'),JSON.stringify(restored));
+});
+test('Una biblioteca ilegible no se sobrescribe durante el arranque en navegador',()=>{
+ const cut=script.indexOf('for(const f of [...mFields,...uFields]){$(f).addEventListener'),broken='{"version":99,"modules":[{"original":"PRESERVAR"}]}',status={};
+ const writes=[];const c=vm.createContext({TextEncoder,window:{FP360VISUAL,FP360GRADE:{normalizeBook},FP360PRODUCTION:{normalizeProduction,normalizeAuditRules,normalizeApiLedger,normalizeEdition}},localStorage:{getItem:()=>broken,setItem:(...a)=>writes.push(a)},document:{getElementById:()=>status}});
+ vm.runInContext(script.slice(0,cut),c);
+ assert.equal(vm.runInContext('browserLoadFailed',c),true);assert.equal(vm.runInContext('browserRecoveryRaw',c),broken);
+ vm.runInContext('browserSave()',c);assert.equal(writes.length,0);assert.match(status.textContent,/Guardado automático bloqueado/);
+});
