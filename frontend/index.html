@@ -453,12 +453,12 @@ async function prExport(scorm){
  finally{prBusy=false;prRefresh(key===edKey()?selected:undefined)}
 }
 $('prHtml').onclick=()=>prExport(false);$('prScorm').onclick=()=>prExport(true);
-$('prH5p').onclick=()=>{try{prRecord();if(confirm('Selecciona un H5P de referencia del tipo Conjunto de elección única, exportado desde tu Moodle. Se utilizará solo su manifiesto de dependencias, sin copiar bibliotecas ni código.'))$('prH5pTemplate').click();}catch(e){prStatus(String(e),true)}};
+$('prH5p').onclick=()=>{try{prRecord();if(confirm('Selecciona un H5P exportado desde tu Moodle: Conjunto de elección única (Single Choice Set 1.11) o Cuestionario (Question Set 1.21) con preguntas MultiChoice 1.16 y/o Blanks 1.14. Solo se usa el manifiesto de dependencias; no se copia código ni contenido.'))$('prH5pTemplate').click();}catch(e){prStatus(String(e),true)}};
 $('prH5pTemplate').onchange=async()=>{const f=$('prH5pTemplate').files[0];$('prH5pTemplate').value='';if(!f||prBusy)return;const key=edKey(),selected=$('prHistory').value;prBusy=true;prRefresh(selected);
 try{const r=prRecord(),d=prMotor().validatePractice(r.doc);if(!prMatches(d))throw Error('Módulo/unidad no coinciden.');if(f.size>20*1024*1024)throw Error('Referencia H5P superior a 20 MiB.');
 const result=await prMotor().generateH5pPractice(d,await f.arrayBuffer(),{acknowledge:true});
 if(key!==edKey()||$('prHistory').value!==selected)throw Error('Proyecto o versión modificados.');
-const detail='H5P: '+result.count+' preguntas de elección única. Excluidas: '+result.excluded.length+'. '+result.issues.join(' ')+' '+result.excluded.map(q=>q.id+': '+q.reason).join(' | ');
+const detail='H5P: '+result.count+' actividades de origen; '+(result.questionCount??result.count)+' preguntas exportadas. Excluidas: '+result.excluded.length+'. '+result.issues.join(' ')+' '+result.excluded.map(q=>q.id+': '+q.reason).join(' | ');
 prStatus(detail);if(!confirm(detail+' ¿Exportar para revisión?'))return;
 if(native){const ok=await native('export_practice',{payload:bytesBase64(result.bytes),scorm:false,draft:true,h5p:true});prStatus(ok?'H5P guardado. '+detail:'Exportación cancelada.');}else{download('FP360_practica_borrador.h5p',result.bytes,'application/zip');prStatus(detail);}
 }catch(e){prStatus(String(e),true)}finally{prBusy=false;prRefresh(key===edKey()?selected:undefined);}};
