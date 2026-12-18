@@ -19,7 +19,10 @@ jobs:
             npm install --package-lock-only --ignore-scripts --no-audit
           fi
           mkdir -p evidence
+          cp package-lock.json evidence/package-lock-before.json
+          npm audit fix --package-lock-only --ignore-scripts --no-fund || true
           cp package-lock.json evidence/package-lock.json
+          node -e 'const p=require("./package.json");const l=require("./package-lock.json");for(const [n,v] of Object.entries(p.dependencies))if(l.packages[""].dependencies[n]!==v)throw Error("Direct dependency changed: "+n)'
           npm ci --ignore-scripts --no-audit
       - name: Capture full and production dependency reports
         run: |
