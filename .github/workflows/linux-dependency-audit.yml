@@ -2,7 +2,7 @@ name: Linux dependency security audit
 on:
   push:
     branches: [fp360-linux-pilot]
-    paths: [.github/workflows/linux-dependency-audit.yml]
+    paths: [.github/workflows/linux-dependency-audit.yml, package.json, package-lock.json]
 permissions:
   contents: read
 jobs:
@@ -35,6 +35,13 @@ jobs:
             for(const [pkg,v] of Object.entries(r.vulnerabilities)) console.log(JSON.stringify({pkg,severity:v.severity,isDirect:v.isDirect,via:v.via,fixAvailable:v.fixAvailable}));
           }
           JS
+      - name: Validate editorial engines
+        run: |
+          npm rebuild esbuild
+          npm test
+          npm run build:editorial
+      - name: Reject high and critical production findings
+        run: node -e 'const v=require("./evidence/production.json").metadata.vulnerabilities;if(v.high||v.critical)process.exit(1)'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
