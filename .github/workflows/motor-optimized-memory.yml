@@ -14,13 +14,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c6fe3cf9c528fb60dd1f3d3f8e414cb53903d485
+          ref: 6c2aacdbb5da1c4c95d44292083fafa766f99ea9
       - name: Wait for exact candidate build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in $(seq 1 60); do
-            state=$(gh api repos/${{ github.repository }}/actions/runs/50189302399 --jq '.status + ":" + (.conclusion // "")')
+            state=$(gh api repos/${{ github.repository }}/actions/runs/50190496534 --jq '.status + ":" + (.conclusion // "")')
             if [ "$state" = completed:success ]; then exit 0; fi
             if [[ "$state" == completed:* ]]; then exit 1; fi
             sleep 20
@@ -28,7 +28,7 @@ jobs:
           exit 1
       - uses: actions/download-artifact@v4
         with:
-          run-id: 50189302399
+          run-id: 50190496534
           name: motor-editorial-linux-pilot
           github-token: ${{ github.token }}
           path: pilot
@@ -66,7 +66,9 @@ jobs:
           for r in rows:
               assert sum(d["pss_kib"] for d in r["details"])==r["pss_kib"]
               print(json.dumps(r))
-          print("Median MiB:",statistics.median(r["pss_kib"] for r in rows)/1024)
+          median=statistics.median(r["pss_kib"] for r in rows)/1024
+          print("Median MiB:",median)
+          print("Reduction versus baseline percent:",100*(431.443359375-median)/431.443359375)
           PY
       - uses: actions/upload-artifact@v4
         if: always()
