@@ -20,6 +20,10 @@ jobs:
           fi
           mkdir -p evidence
           cp package-lock.json evidence/package-lock-before.json
+          npm view image-size versions --json > evidence/image-size-versions.json
+          npm view pptxgenjs@4.0.0 dependencies --json > evidence/pptx-dependencies.json
+          npm view image-size@latest version --json
+          npm view pptxgenjs@latest dependencies --json
           npm audit fix --package-lock-only --ignore-scripts --no-fund || true
           cp package-lock.json evidence/package-lock.json
           node -e 'const p=require("./package.json");const l=require("./package-lock.json");for(const [n,v] of Object.entries(p.dependencies))if(l.packages[""].dependencies[n]!==v)throw Error("Direct dependency changed: "+n)'
