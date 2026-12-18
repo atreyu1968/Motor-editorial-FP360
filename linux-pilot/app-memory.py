@@ -26,13 +26,17 @@ def sample(root, proc=Path("/proc")):
         selected=expanded
     total=0
     missing=[]
+    details=[]
     for pid in sorted(selected):
         try:
             line=next(x for x in (proc/str(pid)/"smaps_rollup").read_text().splitlines() if x.startswith("Pss:"))
-            total+=int(line.split()[1])
+            amount=int(line.split()[1])
+            name=(proc/str(pid)/"comm").read_text().strip()
+            total+=amount
+            details.append({"pid":pid,"name":name,"pss_kib":amount})
         except (OSError,StopIteration,ValueError):
             missing.append(pid)
-    return {"schema":"fp360.app-memory.v1","pid":root,"processes":len(selected),"pss_kib":total,"complete":not missing,"missing":missing}
+    return {"schema":"fp360.app-memory.v1","pid":root,"processes":len(selected),"pss_kib":total,"complete":not missing,"missing":missing,"details":details}
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("pid",type=int)

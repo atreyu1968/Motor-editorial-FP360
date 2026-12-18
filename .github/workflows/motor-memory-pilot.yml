@@ -4,6 +4,7 @@ on:
     branches: [fp360-linux-pilot]
     paths:
       - .github/workflows/motor-memory-pilot.yml
+      - linux-pilot/app-memory.py
   workflow_dispatch:
 permissions:
   contents: read
@@ -44,6 +45,17 @@ jobs:
               kill -0 \$pid
             "
           '
+      - run: |
+          python3 - <<'PY'
+          import json,statistics
+          from pathlib import Path
+          rows=[json.loads(x) for x in Path("evidence/memory.jsonl").read_text().splitlines()]
+          assert len(rows)==3 and all(r["complete"] for r in rows)
+          for r in rows:
+              assert sum(d["pss_kib"] for d in r["details"])==r["pss_kib"]
+              print(json.dumps(r))
+          print("Median MiB:",statistics.median(r["pss_kib"] for r in rows)/1024)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
