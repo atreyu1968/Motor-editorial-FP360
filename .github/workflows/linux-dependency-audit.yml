@@ -1,0 +1,35 @@
+name: Linux dependency security audit
+on:
+  push:
+    branches: [fp360-linux-pilot]
+    paths: [.github/workflows/linux-dependency-audit.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - name: Capture full and production dependency reports
+        run: |
+          mkdir -p evidence
+          npm audit --json > evidence/full.json || true
+          npm audit --omit=dev --json > evidence/production.json || true
+          node - <<'JS'
+          const fs=require('fs');
+          for(const name of ['full','production']){
+            const r=JSON.parse(fs.readFileSync('evidence/'+name+'.json'));
+            if(r.error || !r.metadata || !r.vulnerabilities) throw Error('Audit unavailable: '+name);
+            console.log(name,JSON.stringify(r.metadata.vulnerabilities));
+            for(const [pkg,v] of Object.entries(r.vulnerabilities)) console.log(JSON.stringify({pkg,severity:v.severity,isDirect:v.isDirect,via:v.via,fixAvailable:v.fixAvailable}));
+          }
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dependency-audit
+          path: evidence
