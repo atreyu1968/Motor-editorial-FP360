@@ -1,0 +1,75 @@
+name: Motor Editorial optimized memory pilot
+on:
+  push:
+    branches: [fp360-linux-pilot]
+    paths: [.github/workflows/motor-optimized-memory.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c6fe3cf9c528fb60dd1f3d3f8e414cb53903d485
+      - name: Wait for exact candidate build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 60); do
+            state=$(gh api repos/${{ github.repository }}/actions/runs/50189302399 --jq '.status + ":" + (.conclusion // "")')
+            if [ "$state" = completed:success ]; then exit 0; fi
+            if [[ "$state" == completed:* ]]; then exit 1; fi
+            sleep 20
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 50189302399
+          name: motor-editorial-linux-pilot
+          github-token: ${{ github.token }}
+          path: pilot
+      - run: |
+          mkdir -p evidence
+          chmod 777 evidence
+          docker run --rm --memory=4g --cpus=2 -v "$PWD/pilot:/pilot:ro" -v "$PWD/linux-pilot:/tools:ro" -v "$PWD/evidence:/evidence" debian:13 bash -euxc '
+            apt-get update
+            apt-get install -y --no-install-recommends python3 xvfb xauth dbus-x11 xdotool openbox
+            mapfile -d "" files < <(find /pilot -type f -name "*.deb" -print0)
+            test "${#files[@]}" -eq 1
+            sha256sum "${files[0]}"
+            apt-get install -y --no-remove "${files[0]}"
+            useradd -m fp360lab
+            runuser -u fp360lab -- xvfb-run -a dbus-run-session -- bash -euxc "
+              openbox >/tmp/wm.log 2>&1 &
+              /usr/bin/motor-editorial-fp360 >/evidence/app.log 2>&1 &
+              pid=\$!
+              trap \"kill \$pid 2>/dev/null || true\" EXIT
+              timeout 90 xdotool search --sync --onlyvisible --name \"Motor Editorial\"
+              sleep 30
+              for i in 1 2 3; do
+                python3 /tools/app-memory.py \$pid >> /evidence/memory.jsonl
+                sleep 10
+              done
+              kill -0 \$pid
+            "
+          '
+      - run: |
+          python3 - <<'PY'
+          import json,statistics
+          from pathlib import Path
+          rows=[json.loads(x) for x in Path("evidence/memory.jsonl").read_text().splitlines()]
+          assert len(rows)==3 and all(r["complete"] for r in rows)
+          for r in rows:
+              assert sum(d["pss_kib"] for d in r["details"])==r["pss_kib"]
+              print(json.dumps(r))
+          print("Median MiB:",statistics.median(r["pss_kib"] for r in rows)/1024)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: motor-optimized-memory-evidence
+          path: evidence
