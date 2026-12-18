@@ -13,7 +13,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm ci --ignore-scripts
+      - name: Resolve dependencies without executing lifecycle scripts
+        run: |
+          if [ ! -f package-lock.json ]; then
+            npm install --package-lock-only --ignore-scripts --no-audit
+          fi
+          mkdir -p evidence
+          cp package-lock.json evidence/package-lock.json
+          npm ci --ignore-scripts --no-audit
       - name: Capture full and production dependency reports
         run: |
           mkdir -p evidence
